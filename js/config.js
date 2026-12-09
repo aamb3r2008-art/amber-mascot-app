@@ -23,7 +23,7 @@ const DEFAULTS = {
   },
   users: [                                                  // only these people get a mascot. 'scale' sizes a mascot up or down.
     { id: 'user1', name: 'User 1', mascot: 'cat',   color: '#f472b6', scale: 1.0 },
-    { id: 'user2', name: 'User 2', mascot: 'robot', color: '#38bdf8', scale: 0.95 },
+    { id: 'user2', name: 'User 2', mascot: 'robot', color: '#38bdf8', scale: 1.0 },
   ],
   face: {
     enabled: true,
