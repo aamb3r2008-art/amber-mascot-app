@@ -23,10 +23,12 @@ const DEFAULTS = {
     maxPeople: 4, faceThreshold: 0.35, matchDist: 260, dropMs: 1200, smooth: 0.35, version: '0.10.14',
     wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
     pose: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+    selfie: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite',   // backup cutout model
   },
   camera: { w: 960, h: 640 },                               // requested camera size (3:2 keeps the mask cheap)
-  cutout: { enabled: true, style: 'video', blue: 'rgba(110,210,255,.85)', glow: 22, glowColor: '#7dd3fc', lo: 0.35, hi: 0.65, invert: false },
-  //  style: 'video' = real camera pixels, 'blue' = flat blue silhouette. glow = soft blue rim (0 = off).
+  cutout: { enabled: true, style: 'video', glow: 22, glowColor: '#7dd3fc', lo: 0.35, hi: 0.65, invert: false },
+  //  style: 'video' = real camera pixels, 'silhouette' = flat colour shape. glow = coloured rim (0 = off).
+  people: { colors: ['#38bdf8', '#f472b6', '#fbbf24', '#4ade80', '#a78bfa', '#fb923c'] },   // one colour per person on screen
      // invert: true only if the mask is the wrong way round and auto-detect misses it
               // show the real person on the office background; lo/hi soften the mask edge
   debug: false,                                             // press G to toggle

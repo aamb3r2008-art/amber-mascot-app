@@ -41,6 +41,7 @@ export class Mascot {
     const im = imgs[a.frames[a.loop ? f % n : Math.min(f, n - 1)]]; if (!im) return;
     const h = this.h, w = im.width / im.height * h;
     ctx.fillStyle = 'rgba(20,0,50,.35)'; ctx.beginPath(); ctx.ellipse(this.x, this.y, w * .38, h * .045, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = this.p.color; ctx.lineWidth = 4; ctx.stroke();   // ring = which person this mascot belongs to
     ctx.save(); ctx.translate(this.x, this.y); ctx.scale(this.dir * (C.facing === 'right' ? 1 : -1), 1);
     ctx.drawImage(im, -w / 2, -h, w, h); ctx.restore();
   }

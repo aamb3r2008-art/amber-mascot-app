@@ -45,12 +45,16 @@
       smooth: 0.35,
       version: "0.10.14",
       wasm: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm",
-      pose: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"
+      pose: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+      selfie: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
+      // backup cutout model
     },
     camera: { w: 960, h: 640 },
     // requested camera size (3:2 keeps the mask cheap)
-    cutout: { enabled: true, style: "video", blue: "rgba(110,210,255,.85)", glow: 22, glowColor: "#7dd3fc", lo: 0.35, hi: 0.65, invert: false },
-    //  style: 'video' = real camera pixels, 'blue' = flat blue silhouette. glow = soft blue rim (0 = off).
+    cutout: { enabled: true, style: "video", glow: 22, glowColor: "#7dd3fc", lo: 0.35, hi: 0.65, invert: false },
+    //  style: 'video' = real camera pixels, 'silhouette' = flat colour shape. glow = coloured rim (0 = off).
+    people: { colors: ["#38bdf8", "#f472b6", "#fbbf24", "#4ade80", "#a78bfa", "#fb923c"] },
+    // one colour per person on screen
     // invert: true only if the mask is the wrong way round and auto-detect misses it
     // show the real person on the office background; lo/hi soften the mask edge
     debug: false
@@ -169,6 +173,9 @@
       ctx2.beginPath();
       ctx2.ellipse(this.x, this.y, w * 0.38, h * 0.045, 0, 0, 7);
       ctx2.fill();
+      ctx2.strokeStyle = this.p.color;
+      ctx2.lineWidth = 4;
+      ctx2.stroke();
       ctx2.save();
       ctx2.translate(this.x, this.y);
       ctx2.scale(this.dir * (CONFIG.facing === "right" ? 1 : -1), 1);
@@ -229,8 +236,9 @@
     };
   }
   var Person = class {
-    constructor(id) {
+    constructor(id, color) {
       this.id = id;
+      this.color = color;
       this.vx = 0;
       this.dir = 1;
       this.face = 0;
@@ -253,6 +261,7 @@
       this.face += (m.face - this.face) * 0.2;
       if (!this.moving && Math.abs(this.face) > CONFIG.tracking.faceThreshold) this.dir = Math.sign(this.face);
       this.pts = m.pts;
+      this.det = m.idx;
       if (!this.born) this.born = t;
       this.lastSeen = t;
       this.waving = detectWave(this, m, t);
@@ -277,7 +286,8 @@
           }
         }
         if (!best) {
-          best = new Person(this.nextId++);
+          const pal = CONFIG.people.colors, used2 = new Set(this.people.map((p) => p.color));
+          best = new Person(this.nextId++, pal.find((c) => !used2.has(c)) || pal[0]);
           this.people.push(best);
         }
         used.add(best);
@@ -290,76 +300,140 @@
   // js/cutout.js
   var { w: W3, h: H3 } = CONFIG.stage;
   var K = CONFIG.cutout;
-  var off = document.createElement("canvas");
-  var octx = off.getContext("2d", { willReadFrequently: true });
-  var img = null;
-  var ready = false;
+  var layers = [];
+  var active = 0;
   var lastGood = performance.now();
-  var stats = { coverage: 0, flipped: false, scale: 1 };
+  var stats = { coverage: 0, flipped: false, mode: "pose", reason: "" };
   var smooth = (x) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x);
   var clampI = (v, hi) => Math.min(hi, Math.max(0, Math.round(v)));
-  function update(video2, masks, landmarks) {
-    if (!K.enabled || !masks || !masks.length) {
-      ready = false;
+  function layer(k, mw, mh) {
+    let L = layers[k];
+    if (!L) {
+      const c = document.createElement("canvas");
+      L = layers[k] = { c, x: c.getContext("2d", { willReadFrequently: true }), img: null, cov: 0, color: K.glowColor };
+    }
+    if (L.c.width !== mw || L.c.height !== mh || !L.img) {
+      L.c.width = mw;
+      L.c.height = mh;
+      L.img = L.x.createImageData(mw, mh);
+    }
+    return L;
+  }
+  var stat = (a) => {
+    let mx = 0;
+    for (let i = 0; i < a.length; i += 5) if (a[i] > mx) mx = a[i];
+    return { mx, sc: mx > 1.5 ? 1 / 255 : mx > 0 && mx < 0.5 ? 1 / mx : 1 };
+  };
+  function fail(reason) {
+    active = 0;
+    stats.coverage = 0;
+    stats.reason = reason;
+  }
+  function update(video2, masks, landmarks, colors, mode = "pose") {
+    stats.mode = mode;
+    if (!K.enabled) return fail("turned off in settings");
+    if (!masks || !masks.length) return fail(mode === "pose" ? "pose model returned no masks" : "backup model returned no masks");
+    const nP = landmarks ? landmarks.length : 0;
+    if (!nP) {
+      active = 0;
       stats.coverage = 0;
       return;
     }
     const mw = masks[0].width, mh = masks[0].height, n = mw * mh;
-    if (off.width !== mw || off.height !== mh || !img) {
-      off.width = mw;
-      off.height = mh;
-      img = octx.createImageData(mw, mh);
+    const hip = (k) => {
+      const L = landmarks[k];
+      return L && L[23] && L[24] ? { x: (L[23].x + L[24].x) / 2, y: (L[23].y + L[24].y) / 2 } : null;
+    };
+    const at = (h) => clampI(h.y * mh, mh - 1) * mw + clampI(h.x * mw, mw - 1);
+    const jobs = [];
+    if (mode === "pose") {
+      for (let k = 0; k < Math.min(masks.length, nP); k++) jobs.push({ k, a: masks[k].getAsFloat32Array(), owner: null });
+    } else {
+      let best = masks[masks.length - 1];
+      if (masks.length > 1 && hip(0)) {
+        let bv = -1;
+        for (const m of masks) {
+          const v = m.getAsFloat32Array()[at(hip(0))];
+          if (v > bv) {
+            bv = v;
+            best = m;
+          }
+        }
+      }
+      const a = best.getAsFloat32Array(), centers = landmarks.map((_, k) => (hip(k) ? hip(k).x : 0.5) * mw), owner = new Uint8Array(mw);
+      for (let x = 0; x < mw; x++) {
+        let bk = 0, bd = 1e9;
+        centers.forEach((c, k) => {
+          const dd = Math.abs(c - x);
+          if (dd < bd) {
+            bd = dd;
+            bk = k;
+          }
+        });
+        owner[x] = bk;
+      }
+      for (let k = 0; k < nP; k++) jobs.push({ k, a, owner });
     }
-    const d = img.data;
-    d.fill(0);
-    let on = 0;
+    let total = 0, peak = 0;
     stats.flipped = false;
-    masks.forEach((m, k) => {
-      const a = m.getAsFloat32Array();
-      let mx = 0;
-      for (let i = 0; i < n; i += 5) if (a[i] > mx) mx = a[i];
-      const sc = mx > 1.5 ? 1 / 255 : mx > 0 && mx < 0.5 ? 1 / mx : 1;
-      stats.scale = sc;
+    for (const { k, a, owner } of jobs) {
+      const { sc, mx } = stat(a);
+      peak = Math.max(peak, mx);
       let sum = 0, cnt = 0;
       for (let i = 0; i < n; i += 7, cnt++) sum += a[i] * sc;
       let flip = !!K.invert;
-      const L = landmarks && landmarks[k];
-      if (L && L[23] && L[24]) {
-        const x = clampI((L[23].x + L[24].x) / 2 * mw, mw - 1), y = clampI((L[23].y + L[24].y) / 2 * mh, mh - 1);
-        if (a[y * mw + x] * sc < 0.3 && sum / cnt > 0.5) flip = !flip;
-      }
+      const h = hip(k);
+      if (h && a[at(h)] * sc < 0.3 && sum / cnt > 0.5) flip = !flip;
       if (flip) stats.flipped = true;
-      for (let i = 0, j = 3; i < n; i++, j += 4) {
+      const L = layer(k, mw, mh), d = L.img.data;
+      d.fill(0);
+      let on = 0;
+      for (let y = 0, i = 0; y < mh; y++) for (let x = 0; x < mw; x++, i++) {
+        if (owner && owner[x] !== k) continue;
         const q = flip ? 1 - a[i] * sc : a[i] * sc, v = smooth((q - K.lo) / (K.hi - K.lo)) * 255;
-        if (v > d[j]) d[j] = v;
+        if (v > 0) {
+          d[4 * i + 3] = v;
+          if (v > 128) on++;
+        }
       }
-    });
-    for (let j = 3; j < d.length; j += 4) if (d[j] > 128) on++;
-    stats.coverage = on / n;
-    if (stats.coverage > 4e-3) lastGood = performance.now();
-    octx.globalCompositeOperation = "copy";
-    octx.putImageData(img, 0, 0);
-    octx.globalCompositeOperation = "source-in";
-    if (K.style === "blue") {
-      octx.fillStyle = K.blue;
-      octx.fillRect(0, 0, mw, mh);
-    } else octx.drawImage(video2, 0, 0, mw, mh);
-    octx.globalCompositeOperation = "source-over";
-    ready = true;
+      L.cov = on / n;
+      total += L.cov;
+      L.color = colors && colors[k] || K.glowColor;
+      L.x.globalCompositeOperation = "copy";
+      L.x.putImageData(L.img, 0, 0);
+      L.x.globalCompositeOperation = "source-in";
+      if (K.style === "silhouette") {
+        L.x.fillStyle = L.color + "cc";
+        L.x.fillRect(0, 0, mw, mh);
+      } else L.x.drawImage(video2, 0, 0, mw, mh);
+      L.x.globalCompositeOperation = "source-over";
+    }
+    active = jobs.length;
+    stats.coverage = total;
+    if (total > 4e-3) {
+      lastGood = performance.now();
+      stats.reason = "";
+    } else stats.reason = `masks are empty (peak value ${peak.toFixed(3)})`;
   }
   var failing = () => !K.enabled || performance.now() - lastGood > 800;
   function draw(ctx2) {
-    if (!ready || failing()) return;
-    const mw = off.width, mh = off.height, s = Math.max(W3 / mw, H3 / mh), ox = (W3 - mw * s) / 2, oy = (H3 - mh * s) / 2;
-    ctx2.save();
-    if (K.glow) {
-      ctx2.shadowColor = K.glowColor;
-      ctx2.shadowBlur = K.glow;
+    if (!active || failing()) return;
+    const mw = layers[0].c.width, mh = layers[0].c.height, s = Math.max(W3 / mw, H3 / mh), ox = (W3 - mw * s) / 2, oy = (H3 - mh * s) / 2;
+    for (let k = 0; k < active; k++) {
+      const L = layers[k];
+      if (L.cov < 2e-3) continue;
+      ctx2.save();
+      ctx2.translate(ox + mw * s, oy);
+      ctx2.scale(-s, s);
+      if (K.glow) {
+        ctx2.shadowColor = L.color;
+        ctx2.shadowBlur = K.glow;
+        ctx2.drawImage(L.c, 0, 0);
+        ctx2.shadowBlur = K.glow * 0.3;
+      }
+      ctx2.drawImage(L.c, 0, 0);
+      ctx2.restore();
     }
-    ctx2.translate(ox + mw * s, oy);
-    ctx2.scale(-s, s);
-    ctx2.drawImage(off, 0, 0);
-    ctx2.restore();
   }
   function drawFigures(ctx2, people) {
     for (const p of people) {
@@ -367,8 +441,8 @@
       if (!P) continue;
       const sw = Math.hypot(P[11].x - P[12].x, P[11].y - P[12].y) || 60;
       ctx2.save();
-      ctx2.fillStyle = ctx2.strokeStyle = "rgba(125,215,255,.6)";
-      ctx2.shadowColor = "#7dd3fc";
+      ctx2.fillStyle = ctx2.strokeStyle = p.color + "99";
+      ctx2.shadowColor = p.color;
       ctx2.shadowBlur = 24;
       ctx2.lineCap = ctx2.lineJoin = "round";
       ctx2.lineWidth = sw * 0.32;
@@ -393,21 +467,21 @@
 
   // js/engine.js
   var reg = [];
-  var active = /* @__PURE__ */ new Map();
+  var active2 = /* @__PURE__ */ new Map();
   var cool = {};
   var register = (d) => reg.push(d);
   function update2(w) {
-    for (const d of reg) if (!active.has(d.id) && w.t >= (cool[d.id] || 0)) {
+    for (const d of reg) if (!active2.has(d.id) && w.t >= (cool[d.id] || 0)) {
       const hit = d.canStart(w);
-      if (hit) active.set(d.id, { d, s: d.start?.(w, hit) || {} });
+      if (hit) active2.set(d.id, { d, s: d.start?.(w, hit) || {} });
     }
-    for (const [id, a] of active) if (a.d.update(w, a.s)) {
+    for (const [id, a] of active2) if (a.d.update(w, a.s)) {
       a.d.end?.(w, a.s);
-      active.delete(id);
+      active2.delete(id);
       cool[id] = w.t + (a.d.cooldownMs || 0);
     }
   }
-  var draw2 = (ctx2, w, imgs2) => active.forEach((a) => a.d.draw?.(ctx2, w, a.s, imgs2));
+  var draw2 = (ctx2, w, imgs2) => active2.forEach((a) => a.d.draw?.(ctx2, w, a.s, imgs2));
 
   // js/interactions/meet.js
   register({
@@ -513,6 +587,11 @@
   var last = 0;
   var imgs = {};
   var startedAt = 0;
+  var lib = null;
+  var fileset = null;
+  var seg = null;
+  var segTried = false;
+  var segActive = false;
   addEventListener("keydown", (e) => {
     if (e.key.toLowerCase() === "g") debug = !debug;
   });
@@ -529,11 +608,11 @@
   }
   async function startCamera() {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
-      throw new Error("the camera is blocked on this address. Open http://localhost:8000 (or an https address), not a file:// or http://192.168\u2026 link.");
+      throw new Error("the camera is blocked on this address. Open the app from its web address (https) or from the downloaded folder in Chrome or Edge.");
     const stream = await step("Opening camera", () => navigator.mediaDevices.getUserMedia({ video: { width: { ideal: CONFIG.camera.w }, height: { ideal: CONFIG.camera.h }, facingMode: "user" } }));
-    const { PoseLandmarker, FilesetResolver } = await step("Loading tracking library", () => import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${CONFIG.tracking.version}/+esm`));
-    const fileset = await step("Loading tracking runtime", () => FilesetResolver.forVisionTasks(CONFIG.tracking.wasm));
-    const make = (delegate) => PoseLandmarker.createFromOptions(fileset, {
+    lib = await step("Loading tracking library", () => import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${CONFIG.tracking.version}/+esm`));
+    fileset = await step("Loading tracking runtime", () => lib.FilesetResolver.forVisionTasks(CONFIG.tracking.wasm));
+    const make = (delegate) => lib.PoseLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: CONFIG.tracking.pose, delegate },
       runningMode: "VIDEO",
       numPoses: CONFIG.tracking.maxPeople,
@@ -552,6 +631,21 @@
     ui.classList.add("hidden");
     startedAt = performance.now();
   }
+  async function initBackup() {
+    const make = (delegate) => lib.ImageSegmenter.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: CONFIG.tracking.selfie, delegate },
+      runningMode: "VIDEO",
+      outputConfidenceMasks: true,
+      outputCategoryMask: false
+    });
+    try {
+      seg = await make("GPU").catch(() => make("CPU"));
+      segActive = true;
+    } catch (e) {
+      console.warn("backup model failed", e);
+      fail("backup model failed: " + (e.message || e));
+    }
+  }
   btn.onclick = () => startCamera().catch((e) => {
     console.error(e);
     msg.textContent = e.message + (window.top !== window ? " (embedded views often block the camera. Open the page in its own tab.)" : "");
@@ -560,7 +654,7 @@
   });
   function hint(text) {
     ctx.save();
-    ctx.font = "600 28px system-ui, sans-serif";
+    ctx.font = "600 26px system-ui, sans-serif";
     ctx.textAlign = "center";
     const w = ctx.measureText(text).width + 48;
     ctx.fillStyle = "rgba(13,7,34,.8)";
@@ -568,7 +662,7 @@
     ctx.roundRect(CONFIG.stage.w / 2 - w / 2, CONFIG.stage.h - 110, w, 56, 28);
     ctx.fill();
     ctx.fillStyle = "#fff";
-    ctx.fillText(text, CONFIG.stage.w / 2, CONFIG.stage.h - 73);
+    ctx.fillText(text, CONFIG.stage.w / 2, CONFIG.stage.h - 74);
     ctx.restore();
   }
   function frame(now) {
@@ -578,18 +672,30 @@
       lastVT = video.currentTime;
       const v = { w: video.videoWidth, h: video.videoHeight };
       landmarker.detectForVideo(video, now, (res) => {
-        tracker.update(res.landmarks.map((l) => measure(l, v)), now);
-        update(video, res.segmentationMasks, res.landmarks);
+        tracker.update(res.landmarks.map((l, i) => ({ ...measure(l, v), idx: i })), now);
+        const colors = [];
+        for (const p of tracker.people) if (p.lastSeen === now && p.det != null) colors[p.det] = p.color;
+        try {
+          if (segActive) seg.segmentForVideo(video, now, (r) => update(video, r.confidenceMasks, res.landmarks, colors, "seg"));
+          else update(video, res.segmentationMasks, res.landmarks, colors, "pose");
+        } catch (e) {
+          console.warn("cutout error", e);
+          fail("error: " + (e.message || e));
+        }
       });
     }
     Object.assign(world, { t: now, dt, people: tracker.people });
+    if (!segTried && startedAt && world.people.length && failing() && now - startedAt > 2500) {
+      segTried = true;
+      initBackup();
+    }
     world.people.forEach((p) => p.mascot.update(dt));
     update2(world);
     ctx.drawImage(imgs[CONFIG.stage.bg], 0, 0, CONFIG.stage.w, CONFIG.stage.h);
     draw(ctx);
     if (world.people.length && failing()) {
       drawFigures(ctx, world.people);
-      hint("Background removal is not working here, so a blue outline is shown instead.");
+      hint(`Background removal off (${stats.reason || "no mask data"}). Showing outlines.`);
     }
     [...world.people].sort((a, b) => a.mascot.y - b.mascot.y).forEach((p) => p.mascot.draw(ctx, imgs));
     draw2(ctx, world, imgs);
@@ -598,15 +704,15 @@
       ctx.fillStyle = "#fff";
       ctx.font = "20px monospace";
       ctx.textAlign = "left";
-      ctx.fillText(`people ${world.people.length}   mask ${(stats.coverage * 100).toFixed(0)}%${stats.flipped ? " (flipped)" : ""} x${stats.scale.toFixed(2)}`, 16, 30);
+      ctx.fillText(`people ${world.people.length}  cutout ${stats.mode} ${(stats.coverage * 100).toFixed(0)}%${stats.flipped ? " (flipped)" : ""}  ${stats.reason}`, 16, 30);
+      world.people.forEach((p) => {
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
+        ctx.fillStyle = "#fff";
+        ctx.fillText(`#${p.id} ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
+      });
     }
-    if (debug) world.people.forEach((p) => {
-      ctx.strokeStyle = p.waving ? "#22c55e" : "#fff";
-      ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
-      ctx.fillStyle = "#fff";
-      ctx.font = "16px monospace";
-      ctx.fillText(`#${p.id} ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
-    });
     requestAnimationFrame(frame);
   }
   load(CONFIG).then((i) => {

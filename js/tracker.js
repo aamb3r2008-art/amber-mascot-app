@@ -22,7 +22,7 @@ export function measure(pose, v) {
 }
 
 class Person {
-  constructor(id) { this.id = id; this.vx = 0; this.dir = 1; this.face = 0; this.waving = false; }
+  constructor(id, color) { this.id = id; this.color = color; this.vx = 0; this.dir = 1; this.face = 0; this.waving = false; }
   observe(m, t) {
     const k = C.tracking.smooth, dt = Math.max((t - (this.lastSeen || t - 33)) / 1000, .001);
     if (!this.mascot) { Object.assign(this, { x: m.cx, feetY: m.feetY, height: m.height }); this.mascot = new Mascot(this); }
@@ -35,7 +35,7 @@ class Person {
     if (this.moving) this.dir = Math.sign(this.vx);                       // walking: the direction of travel
     this.face += (m.face - this.face) * .2;
     if (!this.moving && Math.abs(this.face) > C.tracking.faceThreshold) this.dir = Math.sign(this.face);   // standing: the way the head points
-    this.pts = m.pts; if (!this.born) this.born = t;
+    this.pts = m.pts; this.det = m.idx; if (!this.born) this.born = t;
     this.lastSeen = t; this.waving = detectWave(this, m, t);
   }
 }
@@ -49,7 +49,10 @@ export class PeopleTracker {
     for (const m of meas) {
       let best = null, bd = C.tracking.matchDist;
       for (const p of this.people) { const d = Math.abs(p.x - m.cx); if (!used.has(p) && d < bd) { bd = d; best = p; } }
-      if (!best) { best = new Person(this.nextId++); this.people.push(best); }
+      if (!best) {                                         // new person: take the first palette colour nobody else is using
+        const pal = C.people.colors, used = new Set(this.people.map(p => p.color));
+        best = new Person(this.nextId++, pal.find(c => !used.has(c)) || pal[0]); this.people.push(best);
+      }
       used.add(best); best.observe(m, t);
     }
     this.people = this.people.filter(p => t - p.lastSeen < C.tracking.dropMs);
