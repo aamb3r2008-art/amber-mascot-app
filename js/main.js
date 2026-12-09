@@ -98,10 +98,10 @@ function frame(now) {
   if (startedAt && !world.people.length && now - startedAt > 3500) hint('No person detected. Step back so your whole body is in view.');
   if (debug) {
     ctx.fillStyle = '#fff'; ctx.font = '20px monospace'; ctx.textAlign = 'left';
-    ctx.fillText(`people ${world.people.length}  face ${face.state.status} cutout ${cutout.stats.mode} ${(cutout.stats.coverage * 100).toFixed(0)}%${cutout.stats.flipped ? ' (flipped)' : ''}  ${cutout.stats.reason}`, 16, 30);
+    ctx.fillText(`people ${world.people.length}  face ${face.state.status} (${face.quality.why} ${face.quality.px}px yaw ${face.quality.yaw}) cutout ${cutout.stats.mode} ${(cutout.stats.coverage * 100).toFixed(0)}%${cutout.stats.flipped ? ' (flipped)' : ''}  ${cutout.stats.reason}`, 16, 30);
     world.people.forEach(p => {
       ctx.strokeStyle = p.color; ctx.lineWidth = 3; ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
-      ctx.fillStyle = '#fff'; ctx.fillText(`#${p.id} ${p.user ? p.user.name + ' d=' + p.dist.toFixed(2) : 'unknown'} ${p.moving ? 'walking' : 'idle'}${p.waving ? ' WAVE' : ''}`, p.x - 20, p.feetY - p.height - 6);
+      ctx.fillStyle = '#fff'; ctx.fillText(`#${p.id} ${p.user ? p.user.name + ' d=' + p.dist.toFixed(2) : 'unknown'} [${p.rank || '-'}] ${p.moving ? 'walking' : 'idle'}${p.waving ? ' WAVE' : ''}`, p.x - 20, p.feetY - p.height - 6);
     });
   }
   requestAnimationFrame(frame);

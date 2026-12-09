@@ -45,6 +45,10 @@
       // a person must match the same user in this many of their last 4 checks (or one very close match)
       instant: 0.28,
       // distance under this = confident at once (needs camera samples)
+      minFacePx: 60,
+      // ignore faces smaller than this many camera pixels wide (too blurry to compare)
+      yaw: [0.33, 0.67],
+      // ignore faces turned too far sideways (nose position across the face: 0.5 = straight on)
       enrolCount: 14,
       // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
       intervalMs: 150,
@@ -548,6 +552,7 @@
   // js/face.js
   var F = CONFIG.face;
   var state = { status: "off", note: "" };
+  var quality = { why: "", px: 0, yaw: 0 };
   var db = [];
   var busy = false;
   var lastRun = 0;
@@ -595,25 +600,44 @@
   var hasCam = (e) => e.cam.length >= 3;
   function match(desc) {
     const r = db.map((e) => {
-      const dc = e.cam.length ? Math.min(...e.cam.map((s) => dist(s, desc))) : 9, dp = e.photo.length ? Math.min(...e.photo.map((s) => dist(s, desc))) + F.photoPenalty : 9;
+      const cs = e.cam.map((s) => dist(s, desc)).sort((a, b) => a - b).slice(0, 3), dc = cs.length ? cs.reduce((a, b) => a + b) / cs.length : 9, dp = e.photo.length ? Math.min(...e.photo.map((s) => dist(s, desc))) + F.photoPenalty : 9;
       return { user: e.user, d: Math.min(dc, dp), limit: hasCam(e) ? F.threshold : F.thresholdPhoto };
     }).sort((a, b) => a.d - b.d);
     if (!r.length || r[0].d > r[0].limit) return null;
     if (r[1] && r[1].d - r[0].d < F.margin) return null;
     return r[0];
   }
+  var rank = (desc) => db.map((e) => e.user.id + " " + Math.min(9, ...e.cam.map((s) => dist(s, desc)), ...e.photo.map((s) => dist(s, desc) + F.photoPenalty)).toFixed(2));
   function crop(video2, h) {
     const vw = video2.videoWidth, vh = video2.videoHeight, side = Math.max(110, Math.min(h.s * vw * 1.35, vh));
     const cx = h.x * vw, cy = h.y * vh - side * 0.08, sx = Math.max(0, Math.min(vw - side, cx - side / 2)), sy = Math.max(0, Math.min(vh - side, cy - side / 2));
     canvas || (canvas = document.createElement("canvas"));
     canvas.width = canvas.height = 320;
+    lastSide = side;
     const x = canvas.getContext("2d", { willReadFrequently: true });
     x.drawImage(video2, sx, sy, side, side, 0, 0, 320, 320);
     return canvas;
   }
+  var lastSide = 320;
   async function describe(source) {
     const fa = window.faceapi, r = await fa.detectSingleFace(source, new fa.SsdMobilenetv1Options({ minConfidence: 0.3 })).withFaceLandmarks().withFaceDescriptor();
-    return r ? r.descriptor : null;
+    if (!r) {
+      quality.why = "no face";
+      return null;
+    }
+    const px = r.detection.box.width * lastSide / 320, L = r.landmarks.positions, yaw = (L[30].x - L[0].x) / (L[16].x - L[0].x);
+    quality.px = Math.round(px);
+    quality.yaw = +yaw.toFixed(2);
+    if (px < F.minFacePx) {
+      quality.why = `face too small (${Math.round(px)}px)`;
+      return null;
+    }
+    if (yaw < F.yaw[0] || yaw > F.yaw[1]) {
+      quality.why = "face turned sideways";
+      return null;
+    }
+    quality.why = "ok";
+    return r.descriptor;
   }
   async function update2(video2, people, now, set, clear) {
     if (state.status !== "ready" || busy || enrolBusy || now - lastRun < F.intervalMs) return;
@@ -630,6 +654,7 @@
       if (d) {
         const m = match(d), v = p.votes || (p.votes = []);
         p.lastDist = m ? m.d : null;
+        p.rank = rank(d).join("  ");
         v.push({ u: m ? m.user : null, d: m ? m.d : null });
         if (v.length > 6) v.shift();
         if (m && p.user !== m.user) {
@@ -969,13 +994,13 @@
       ctx.fillStyle = "#fff";
       ctx.font = "20px monospace";
       ctx.textAlign = "left";
-      ctx.fillText(`people ${world.people.length}  face ${state.status} cutout ${stats.mode} ${(stats.coverage * 100).toFixed(0)}%${stats.flipped ? " (flipped)" : ""}  ${stats.reason}`, 16, 30);
+      ctx.fillText(`people ${world.people.length}  face ${state.status} (${quality.why} ${quality.px}px yaw ${quality.yaw}) cutout ${stats.mode} ${(stats.coverage * 100).toFixed(0)}%${stats.flipped ? " (flipped)" : ""}  ${stats.reason}`, 16, 30);
       world.people.forEach((p) => {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = 3;
         ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
         ctx.fillStyle = "#fff";
-        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " d=" + p.dist.toFixed(2) : "unknown"} ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
+        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " d=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}] ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
       });
     }
     requestAnimationFrame(frame);

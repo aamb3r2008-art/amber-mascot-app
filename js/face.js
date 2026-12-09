@@ -4,7 +4,8 @@
 // Only face descriptors are stored (no photos). Add more entries per user (other angles) to make matching more robust.
 import { CONFIG as C } from './config.js';
 const F = C.face;
-export const state = { status: 'off', note: '' };      // 'off' | 'loading' | 'ready' | 'failed'
+export const state = { status: 'off', note: '' };
+export const quality = { why: '', px: 0, yaw: 0 };       // why the last face check was skipped (shown with G)      // 'off' | 'loading' | 'ready' | 'failed'
 let db = [], busy = false, lastRun = 0, canvas = null;
 const KEY = 'mascot.faceExtra';
 
@@ -30,22 +31,30 @@ const dist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) { const d
 const hasCam = e => e.cam.length >= 3;
 export function match(desc) {                      // -> { user, d } or null.  Closest user wins, but must be close enough AND clearly closer than the other user.
   const r = db.map(e => {
-    const dc = e.cam.length ? Math.min(...e.cam.map(s => dist(s, desc))) : 9, dp = e.photo.length ? Math.min(...e.photo.map(s => dist(s, desc))) + F.photoPenalty : 9;
+    const cs = e.cam.map(s => dist(s, desc)).sort((a, b) => a - b).slice(0, 3), dc = cs.length ? cs.reduce((a, b) => a + b) / cs.length : 9,   // average of the 3 closest camera samples: one odd sample cannot decide
+          dp = e.photo.length ? Math.min(...e.photo.map(s => dist(s, desc))) + F.photoPenalty : 9;
     return { user: e.user, d: Math.min(dc, dp), limit: hasCam(e) ? F.threshold : F.thresholdPhoto };
   }).sort((a, b) => a.d - b.d);
   if (!r.length || r[0].d > r[0].limit) return null;                    // too far from everyone known: a stranger
   if (r[1] && r[1].d - r[0].d < F.margin) return null;                  // could be either user: do not guess
   return r[0];
 }
+export const rank = desc => db.map(e => e.user.id + ' ' + Math.min(9, ...e.cam.map(s => dist(s, desc)), ...e.photo.map(s => dist(s, desc) + F.photoPenalty)).toFixed(2));
 function crop(video, h) {                          // square around the head, in camera pixels, upscaled for the detector
   const vw = video.videoWidth, vh = video.videoHeight, side = Math.max(110, Math.min(h.s * vw * 1.35, vh));
   const cx = h.x * vw, cy = h.y * vh - side * 0.08, sx = Math.max(0, Math.min(vw - side, cx - side / 2)), sy = Math.max(0, Math.min(vh - side, cy - side / 2));
-  canvas ||= document.createElement('canvas'); canvas.width = canvas.height = 320;
+  canvas ||= document.createElement('canvas'); canvas.width = canvas.height = 320; lastSide = side;
   const x = canvas.getContext('2d', { willReadFrequently: true }); x.drawImage(video, sx, sy, side, side, 0, 0, 320, 320); return canvas;
 }
-async function describe(source) {
+let lastSide = 320;
+async function describe(source) {                  // -> descriptor, or null if there is no face OR the face is too small / too sideways to compare reliably
   const fa = window.faceapi, r = await fa.detectSingleFace(source, new fa.SsdMobilenetv1Options({ minConfidence: 0.3 })).withFaceLandmarks().withFaceDescriptor();
-  return r ? r.descriptor : null;
+  if (!r) { quality.why = 'no face'; return null; }
+  const px = r.detection.box.width * lastSide / 320, L = r.landmarks.positions, yaw = (L[30].x - L[0].x) / (L[16].x - L[0].x);
+  quality.px = Math.round(px); quality.yaw = +yaw.toFixed(2);
+  if (px < F.minFacePx) { quality.why = `face too small (${Math.round(px)}px)`; return null; }
+  if (yaw < F.yaw[0] || yaw > F.yaw[1]) { quality.why = 'face turned sideways'; return null; }
+  quality.why = 'ok'; return r.descriptor;
 }
 // Called every frame. Checks at most one person per interval; people not yet recognised go first.
 // Identity is decided by VOTING over several checks, so one odd frame cannot hand a mascot to the wrong person.
@@ -58,7 +67,7 @@ export async function update(video, people, now, set, clear) {
   try {
     const d = await describe(crop(video, p.head)); p.faceSeen = !!d;
     if (d) {
-      const m = match(d), v = (p.votes ||= []); p.lastDist = m ? m.d : null;
+      const m = match(d), v = (p.votes ||= []); p.lastDist = m ? m.d : null; p.rank = rank(d).join('  ');
       v.push({ u: m ? m.user : null, d: m ? m.d : null }); if (v.length > 6) v.shift();
       if (m && p.user !== m.user) {
         const same = v.slice(-4).filter(x => x.u === m.user).length, entry = db.find(e => e.user === m.user), sure = hasCam(entry) && m.d < F.instant;

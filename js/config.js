@@ -29,6 +29,8 @@ const DEFAULTS = {
     margin: 0.07,           // best match must beat the other user by this much, otherwise nobody is chosen
     votes: 3,               // a person must match the same user in this many of their last 4 checks (or one very close match)
     instant: 0.28,          // distance under this = confident at once (needs camera samples)
+    minFacePx: 60,          // ignore faces smaller than this many camera pixels wide (too blurry to compare)
+    yaw: [0.33, 0.67],      // ignore faces turned too far sideways (nose position across the face: 0.5 = straight on)
     enrolCount: 14,         // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
     intervalMs: 150,    // how often one person's face is checked
     recheckMs: 4000,    // re-verify an already-recognised person this often
