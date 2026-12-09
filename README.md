@@ -11,3 +11,7 @@ It plays once per visit and re-arms after either user has been out of frame for 
 3 s after the two mascots start waving, an idle star floats above them. When either user waves at it (the same gesture detection as everywhere else, `person.waving`), the star shakes for ~1.8 s, bursts into confetti and reveals the accessory, which floats there for 5 s and then fades. It plays once per meeting; a wave only counts after the star has settled and the person has stopped waving once. If the users walk past each other before anyone waves, the star just leaves.
 Settings: `mystery` in `js/config.js` (`afterMs`, `shakeMs`, `showMs`, sizes, `enabled`). Art: `assets/star/idle`, `assets/star/shake`, `assets/confetti`, `assets/accessory/goggles.png` (swap the image for another accessory).
 Testing without a camera: set `window.__forceWave = true` in the browser console to make every tracked person count as waving.
+
+## Wave detection (MediaPipe GestureRecognizer)
+`js/hands.js` runs MediaPipe's GestureRecognizer (model loaded from `tracking.gesture` in `js/config.js`). A wave = an open, raised hand (Open_Palm, or 3+ fingers extended) swinging side to side, 3 swings within 2 s (`hands` in the config; lower `minAmp` = more sensitive). Each hand is given to the nearest person. The older pose-wrist check (`js/gestures.js`) still runs as a backup, either one counts.
+Press G to see `hands ready(n)` in the top line and, per person, e.g. `hands:Right:open 2/3` while waving.

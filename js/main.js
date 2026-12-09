@@ -3,6 +3,7 @@ import { load } from './assets.js';
 import { PeopleTracker, measure } from './tracker.js';
 import * as cutout from './cutout.js';
 import * as face from './face.js';
+import * as hands from './hands.js';
 import * as engine from './engine.js';
 import './interactions/index.js';
 
@@ -39,6 +40,7 @@ async function startCamera() {
     runningMode: 'VIDEO', numPoses: C.tracking.maxPeople, outputSegmentationMasks: C.cutout.enabled });
   landmarker = await step('Loading pose model', async () => { try { return await make('GPU'); } catch (e) { console.warn('GPU delegate failed, using CPU', e); return await make('CPU'); } });
   video.srcObject = stream; await video.play(); ui.classList.add('hidden'); startedAt = performance.now();
+  hands.init(lib, fileset);                       // MediaPipe gesture recogniser (wave detection), loads in the background
   face.init();                                    // loads in the background: mascots appear as soon as it is ready
 }
 async function initBackup() {                     // second cutout model, loaded only if the pose masks are not working
@@ -74,6 +76,8 @@ function frame(now) {
   }
   Object.assign(world, { t: now, dt, people: tracker.people });
   if (C.cutout.enabled && !segTried && startedAt && world.people.length && cutout.failing() && now - startedAt > 2500) { segTried = true; initBackup(); }
+  hands.update(video, world.people, now);         // hands -> extends person.waveUntil while someone waves
+  for (const p of world.people) p.waving = now < (p.waveUntil || 0);
   face.update(video, world.people, now, (p, user, d) => {          // set: a face was matched to a user (after voting)
     const h = tracker.holder(user);
     if (h && h !== p && now - h.lastSeen < 500) return;           // that user's mascot is already following someone else
@@ -100,10 +104,10 @@ function frame(now) {
   if (startedAt && !world.people.length && now - startedAt > 3500) hint('No person detected. Step back so your whole body is in view.');
   if (debug) {
     ctx.fillStyle = '#fff'; ctx.font = '20px monospace'; ctx.textAlign = 'left';
-    ctx.fillText(`people ${world.people.length}  face ${face.state.status} (${face.quality.why} ${face.quality.px}px yaw ${face.quality.yaw}) cutout ${cutout.stats.mode} ${(cutout.stats.coverage * 100).toFixed(0)}%${cutout.stats.flipped ? ' (flipped)' : ''}  ${cutout.stats.reason}`, 16, 30);
+    ctx.fillText(`people ${world.people.length}  face ${face.state.status} (${face.quality.why} ${face.quality.px}px yaw ${face.quality.yaw}) hands ${hands.state.status}(${hands.state.hands}) cutout ${cutout.stats.mode} ${(cutout.stats.coverage * 100).toFixed(0)}%${cutout.stats.flipped ? ' (flipped)' : ''}  ${cutout.stats.reason}`, 16, 30);
     world.people.forEach(p => {
       ctx.strokeStyle = p.color; ctx.lineWidth = 3; ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
-      ctx.fillStyle = '#fff'; ctx.fillText(`#${p.id} ${p.user ? p.user.name + ' sim=' + p.dist.toFixed(2) : 'unknown'} [${p.rank || '-'}]${p.user && p.viaBody ? ' (by clothes)' : ''}${p.brank ? ' clothes: ' + p.brank : ''} ${p.moving ? 'walking' : 'idle'}${p.waveInfo ? ' arms:' + p.waveInfo.join('|') : ''}${p.waving ? ' WAVE' : ''}`, p.x - 20, p.feetY - p.height - 6);
+      ctx.fillStyle = '#fff'; ctx.fillText(`#${p.id} ${p.user ? p.user.name + ' sim=' + p.dist.toFixed(2) : 'unknown'} [${p.rank || '-'}]${p.user && p.viaBody ? ' (by clothes)' : ''}${p.brank ? ' clothes: ' + p.brank : ''} ${p.moving ? 'walking' : 'idle'}${p.handInfo && p.handInfo.length ? ' hands:' + p.handInfo.join('|') : (p.waveInfo ? ' arms:' + p.waveInfo.join('|') : '')}${p.waving ? ' WAVE' : ''}`, p.x - 20, p.feetY - p.height - 6);
     });
   }
   requestAnimationFrame(frame);

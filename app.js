@@ -86,7 +86,7 @@
       // colour overlap 0..1; best user must lead the other by margin; 3 of the last 4 checks agree
     },
     mascot: {
-      fixed: { enabled: true, height: 0.6, y: 0.97 },
+      fixed: { enabled: true, height: 0.52, y: 0.97 },
       // ALWAYS the same size and floor line for every mascot (fractions of the stage height); only x follows the person. enabled:false = size/depth follow each person
       heightRatio: 0.58,
       maxHeight: 0.45,
@@ -106,7 +106,7 @@
     meet: {
       bothUsers: true,
       trigger: 380,
-      gap: 400,
+      gap: 370,
       clip: "wave",
       cooldownMs: 0,
       settleMs: 800,
@@ -131,6 +131,8 @@
       confetti: { frames: files("confetti", 48), fps: 30 },
       img: "assets/accessory/goggles.png"
     },
+    hands: { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.3, minSwings: 3, windowMs: 2e3 },
+    // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
     wave: { windowMs: 2e3, minSwings: 3, minAmp: 0.14, holdMs: 700 },
     // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
     // ---- camera / tracking ----
@@ -143,6 +145,7 @@
       version: "0.10.14",
       wasm: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm",
       pose: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+      gesture: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
       selfie: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
       // backup cutout model
     },
@@ -233,9 +236,9 @@
       return (F2 && F2.enabled ? F2.height * H : Math.min(p.height * CONFIG.mascot.heightRatio, H * CONFIG.mascot.maxHeight)) * this.scale;
     }
     followX() {
-      const p = this.p, S = CONFIG.mascot, d = (S.side === "behind" ? -1 : 1) * p.dir * S.followOffset * p.height;
-      let x = p.x + d;
-      if (x < 60 || x > W - 60) x = p.x - d;
+      const p = this.p, S = CONFIG.mascot, d2 = (S.side === "behind" ? -1 : 1) * p.dir * S.followOffset * p.height;
+      let x = p.x + d2;
+      if (x < 60 || x > W - 60) x = p.x - d2;
       return x;
     }
     goTo(x, y, h) {
@@ -259,10 +262,10 @@
       tx = clamp(tx, 0, W);
       if (!(S.fixed && S.fixed.enabled)) ty = clamp(ty, H * S.floorMinY, H * S.floorMaxY);
       if (this.script) {
-        const d = Math.hypot(tx - this.x, ty - this.y), step2 = Math.min(d, S.runSpeed * dt);
-        if (d > 0) {
-          this.x += (tx - this.x) / d * step2;
-          this.y += (ty - this.y) / d * step2;
+        const d2 = Math.hypot(tx - this.x, ty - this.y), step2 = Math.min(d2, S.runSpeed * dt);
+        if (d2 > 0) {
+          this.x += (tx - this.x) / d2 * step2;
+          this.y += (ty - this.y) / d2 * step2;
         }
         if (this.script.h) this.h += (this.script.h - this.h) * (1 - Math.exp(-S.lerp * dt));
       } else {
@@ -320,21 +323,21 @@
       }
       buf.push({ t, x: (w.x - (ev ? e.x : m.cx)) / scale });
       while (buf.length && t - buf[0].t > windowMs) buf.shift();
-      let dir = 0, ext = buf[0].x, swings = 0;
+      let dir = 0, ext = buf[0].x, swings2 = 0;
       for (const b of buf) {
-        const d = b.x - ext;
-        if (dir <= 0 && d > minAmp) {
+        const d2 = b.x - ext;
+        if (dir <= 0 && d2 > minAmp) {
           dir = 1;
-          swings++;
+          swings2++;
           ext = b.x;
-        } else if (dir >= 0 && d < -minAmp) {
+        } else if (dir >= 0 && d2 < -minAmp) {
           dir = -1;
-          swings++;
+          swings2++;
           ext = b.x;
         } else if (dir > 0 && b.x > ext || dir < 0 && b.x < ext) ext = b.x;
       }
-      person.waveInfo[i] = `up ${swings}/${minSwings}`;
-      if (swings >= minSwings) any = true;
+      person.waveInfo[i] = `up ${swings2}/${minSwings}`;
+      if (swings2 >= minSwings) any = true;
     });
     return any;
   }
@@ -434,9 +437,9 @@
       for (const m of meas) {
         let best = null, bd = CONFIG.tracking.matchDist;
         for (const p of this.people) {
-          const d = Math.abs(p.x - m.cx);
-          if (!used.has(p) && d < bd) {
-            bd = d;
+          const d2 = Math.abs(p.x - m.cx);
+          if (!used.has(p) && d2 < bd) {
+            bd = d2;
             best = p;
           }
         }
@@ -555,14 +558,14 @@
       const h = hip(k);
       if (h && a[at(h)] * sc < 0.3 && sum / cnt > 0.5) flip = !flip;
       if (flip) stats.flipped = true;
-      const L = layer(k, mw, mh), d = L.img.data;
-      d.fill(0);
+      const L = layer(k, mw, mh), d2 = L.img.data;
+      d2.fill(0);
       let on = 0;
       for (let y = 0, i = 0; y < mh; y++) for (let x = 0; x < mw; x++, i++) {
         if (owner && owner[x] !== k) continue;
         const q = flip ? 1 - a[i] * sc : a[i] * sc, v = smooth((q - K.lo) / (K.hi - K.lo)) * 255;
         if (v > 0) {
-          d[4 * i + 3] = v;
+          d2[4 * i + 3] = v;
           if (v > 128) on++;
         }
       }
@@ -665,9 +668,9 @@
     canvas.height = 32;
     const g = canvas.getContext("2d", { willReadFrequently: true });
     g.drawImage(video2, x, y, w, h, 0, 0, 24, 32);
-    const d = g.getImageData(0, 0, 24, 32).data, hist = new Float32Array(N);
-    for (let i = 0; i < d.length; i += 4) {
-      const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), v = mx, s = mx ? (mx - mn) / mx : 0;
+    const d2 = g.getImageData(0, 0, 24, 32).data, hist = new Float32Array(N);
+    for (let i = 0; i < d2.length; i += 4) {
+      const r = d2[i] / 255, gg = d2[i + 1] / 255, b = d2[i + 2] / 255, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), v = mx, s = mx ? (mx - mn) / mx : 0;
       if (v < 0.2) {
         hist[0]++;
         continue;
@@ -769,7 +772,7 @@
       net = cv.readNetFromONNX("sface.onnx");
       const add = extra();
       db = CONFIG.users.map((u) => ({ user: u, photo: (saved.users[u.id] || []).map((a) => Float32Array.from(a)), cam: (add[u.id] || []).map((a) => Float32Array.from(a)) }));
-      if (!db.some((d) => d.photo.length || d.cam.length)) throw new Error("no saved faces in " + F.descriptors);
+      if (!db.some((d2) => d2.photo.length || d2.cam.length)) throw new Error("no saved faces in " + F.descriptors);
       state.status = "ready";
     } catch (e) {
       console.warn("face recognition unavailable", e);
@@ -822,8 +825,8 @@
       b += sx * dy - sy * dx;
       v += sx * sx + sy * sy;
     }
-    const c = a / v, d = b / v;
-    return [c, -d, tx - (c * mx - d * my), d, c, ty - (d * mx + c * my)];
+    const c = a / v, d2 = b / v;
+    return [c, -d2, tx - (c * mx - d2 * my), d2, c, ty - (d2 * mx + c * my)];
   }
   function describe(source) {
     const del = [];
@@ -840,8 +843,8 @@
       }
       let bi = 0;
       for (let i = 1; i < faces.rows; i++) if (faces.data32F[i * 15 + 14] > faces.data32F[bi * 15 + 14]) bi = i;
-      const d = faces.data32F.slice(bi * 15, bi * 15 + 15), px = d[2] * lastSide / 320;
-      const yaw = (d[8] - d[4]) / (d[6] - d[4] || 1);
+      const d2 = faces.data32F.slice(bi * 15, bi * 15 + 15), px = d2[2] * lastSide / 320;
+      const yaw = (d2[8] - d2[4]) / (d2[6] - d2[4] || 1);
       quality.px = Math.round(px);
       quality.yaw = +yaw.toFixed(2);
       if (px < F.minFacePx) {
@@ -852,7 +855,7 @@
         quality.why = "face turned sideways";
         return null;
       }
-      const pts = [0, 1, 2, 3, 4].map((i) => [d[4 + 2 * i], d[5 + 2 * i]]), M2 = mat(cv.matFromArray(2, 3, cv.CV_64F, similarity(pts, TPL)));
+      const pts = [0, 1, 2, 3, 4].map((i) => [d2[4 + 2 * i], d2[5 + 2 * i]]), M2 = mat(cv.matFromArray(2, 3, cv.CV_64F, similarity(pts, TPL)));
       const al = mat(new cv.Mat());
       cv.warpAffine(bgr, al, M2, new cv.Size(112, 112), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
       const blob = mat(cv.blobFromImage(al, 1, new cv.Size(112, 112), new cv.Scalar(0, 0, 0, 0), true, false));
@@ -878,12 +881,12 @@
     lastRun = now;
     p.faceTried = now;
     try {
-      const d = describe(crop(video2, p.head));
-      p.faceSeen = !!d;
-      if (d) {
-        const m = match(d), v = p.votes ||= [];
+      const d2 = describe(crop(video2, p.head));
+      p.faceSeen = !!d2;
+      if (d2) {
+        const m = match(d2), v = p.votes ||= [];
         p.lastDist = m ? m.s : null;
-        p.rank = rank2(d).join("  ");
+        p.rank = rank2(d2).join("  ");
         v.push({ u: m ? m.user : null, s: m ? m.s : null });
         if (v.length > 6) v.shift();
         if (m && p.user === m.user) {
@@ -947,13 +950,13 @@
       say2(`${user.name}: ${PROMPTS[got % PROMPTS.length]}  (${got}/${F.enrolCount})`);
       await new Promise((r) => setTimeout(r, 550));
       const p = getPerson();
-      let d = null;
+      let d2 = null;
       try {
-        d = p && p.head && p.head.vis > 0.5 ? describe(crop(video2, p.head)) : null;
+        d2 = p && p.head && p.head.vis > 0.5 ? describe(crop(video2, p.head)) : null;
       } catch {
       }
-      if (d) {
-        mine.push(Array.from(d, (v) => +v.toFixed(4)));
+      if (d2) {
+        mine.push(Array.from(d2, (v) => +v.toFixed(4)));
         got++;
         const h = sample(video2, p.torso);
         if (h) learn(user.id, h, performance.now(), true);
@@ -986,15 +989,104 @@
     return JSON.stringify({ users: extra() });
   }
 
+  // js/hands.js
+  var state2 = { status: "off", hands: 0, info: "" };
+  var gr = null;
+  var lastT = 0;
+  var lastRun2 = 0;
+  async function init2(lib2, fileset2) {
+    if (!CONFIG.hands.enabled || !lib2.GestureRecognizer) return;
+    state2.status = "loading";
+    const make = (delegate) => lib2.GestureRecognizer.createFromOptions(fileset2, {
+      baseOptions: { modelAssetPath: CONFIG.tracking.gesture, delegate },
+      runningMode: "VIDEO",
+      numHands: CONFIG.hands.numHands,
+      minHandDetectionConfidence: 0.4,
+      minHandPresenceConfidence: 0.4,
+      minTrackingConfidence: 0.4
+    });
+    try {
+      gr = await make("GPU").catch(() => make("CPU"));
+      state2.status = "ready";
+    } catch (e) {
+      console.warn("gesture recogniser failed", e);
+      state2.status = "failed";
+    }
+  }
+  var d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  var palm = (L) => [0, 5, 9, 13, 17].reduce((s, i) => ({ x: s.x + L[i].x / 5, y: s.y + L[i].y / 5 }), { x: 0, y: 0 });
+  var fingersUp = (L) => [[8, 6], [12, 10], [16, 14], [20, 18]].filter(([t, p]) => d(L[t], L[0]) > d(L[p], L[0]) * 1.08).length;
+  function swings(buf, minAmp) {
+    let dir = 0, ext = buf[0].x, n = 0;
+    for (const b of buf) {
+      const dx = b.x - ext;
+      if (dir <= 0 && dx > minAmp) {
+        dir = 1;
+        n++;
+        ext = b.x;
+      } else if (dir >= 0 && dx < -minAmp) {
+        dir = -1;
+        n++;
+        ext = b.x;
+      } else if (dir > 0 && b.x > ext || dir < 0 && b.x < ext) ext = b.x;
+    }
+    return n;
+  }
+  function update3(video2, people, now) {
+    if (!gr || video2.readyState < 2 || now - lastRun2 < CONFIG.hands.intervalMs) return;
+    lastRun2 = now;
+    const t = Math.max(now, lastT + 1);
+    lastT = t;
+    let res;
+    try {
+      res = gr.recognizeForVideo(video2, t);
+    } catch (e) {
+      return;
+    }
+    const v = { w: video2.videoWidth, h: video2.videoHeight }, H4 = CONFIG.hands;
+    state2.hands = res.landmarks.length;
+    state2.info = "";
+    for (const p of people) p.handInfo = [];
+    res.landmarks.forEach((raw, hi) => {
+      const L = raw.map((l) => toStage(l, v)), c = palm(L), span = Math.max(d(L[0], L[12]), 1), cat = res.gestures?.[hi]?.[0], side = res.handedness?.[hi]?.[0]?.categoryName || hi;
+      let owner = null, best = 1e9;
+      for (const p of people) {
+        if (!p.pts) continue;
+        const sh = Math.abs(p.pts[11].x - p.pts[12].x) || 60, hipY = (p.pts[23].y + p.pts[24].y) / 2, dx = Math.abs(c.x - p.x);
+        if (dx < Math.max(2.2 * sh, 0.3 * p.height) && L[0].y < hipY && dx < best) {
+          best = dx;
+          owner = p;
+        }
+      }
+      if (!owner) {
+        state2.info += ` hand${hi}:nobody`;
+        return;
+      }
+      const shY = (owner.pts[11].y + owner.pts[12].y) / 2, tl = Math.max(owner.pts[23].y - owner.pts[11].y, 1);
+      const open = cat && cat.categoryName === "Open_Palm" && cat.score > 0.3 || fingersUp(L) >= 3, raised = L[0].y < shY + 0.5 * tl;
+      const key = "hb" + side, buf = owner[key] ||= [];
+      if (!(open && raised)) {
+        buf.length = 0;
+        owner.handInfo.push(`${side}:${raised ? "closed" : "low"}`);
+        return;
+      }
+      buf.push({ t: now, x: c.x / span });
+      while (buf.length && now - buf[0].t > H4.windowMs) buf.shift();
+      const n = swings(buf, H4.minAmp);
+      owner.handInfo.push(`${side}:open ${n}/${H4.minSwings}`);
+      if (n >= H4.minSwings) owner.waveUntil = now + CONFIG.wave.holdMs;
+    });
+  }
+
   // js/engine.js
   var reg = [];
   var active2 = /* @__PURE__ */ new Map();
   var cool = {};
-  var register = (d) => reg.push(d);
-  function update3(w) {
-    for (const d of reg) if (!active2.has(d.id) && w.t >= (cool[d.id] || 0)) {
-      const hit = d.canStart(w);
-      if (hit) active2.set(d.id, { d, s: d.start?.(w, hit) || {} });
+  var register = (d2) => reg.push(d2);
+  function update4(w) {
+    for (const d2 of reg) if (!active2.has(d2.id) && w.t >= (cool[d2.id] || 0)) {
+      const hit = d2.canStart(w);
+      if (hit) active2.set(d2.id, { d: d2, s: d2.start?.(w, hit) || {} });
     }
     for (const [id, a] of active2) if (a.d.update(w, a.s)) {
       a.d.end?.(w, a.s);
@@ -1235,6 +1327,7 @@
     await video.play();
     ui.classList.add("hidden");
     startedAt = performance.now();
+    init2(lib, fileset);
     init();
   }
   async function initBackup() {
@@ -1295,10 +1388,12 @@
       segTried = true;
       initBackup();
     }
-    update2(video, world.people, now, (p, user, d) => {
+    update3(video, world.people, now);
+    for (const p of world.people) p.waving = now < (p.waveUntil || 0);
+    update2(video, world.people, now, (p, user, d2) => {
       const h = tracker.holder(user);
       if (h && h !== p && now - h.lastSeen < 500) return;
-      p.setUser(user, d);
+      p.setUser(user, d2);
       p.viaBody = false;
       p.faceAt = now;
     }, (p) => p.clearUser());
@@ -1320,7 +1415,7 @@
     }
     const owners = world.people.filter((p) => p.mascot);
     owners.forEach((p) => p.mascot.update(dt));
-    update3(world);
+    update4(world);
     ctx.drawImage(imgs[CONFIG.stage.bg], 0, 0, CONFIG.stage.w, CONFIG.stage.h);
     draw(ctx);
     if (CONFIG.cutout.enabled && world.people.length && failing()) {
@@ -1336,13 +1431,13 @@
       ctx.fillStyle = "#fff";
       ctx.font = "20px monospace";
       ctx.textAlign = "left";
-      ctx.fillText(`people ${world.people.length}  face ${state.status} (${quality.why} ${quality.px}px yaw ${quality.yaw}) cutout ${stats.mode} ${(stats.coverage * 100).toFixed(0)}%${stats.flipped ? " (flipped)" : ""}  ${stats.reason}`, 16, 30);
+      ctx.fillText(`people ${world.people.length}  face ${state.status} (${quality.why} ${quality.px}px yaw ${quality.yaw}) hands ${state2.status}(${state2.hands}) cutout ${stats.mode} ${(stats.coverage * 100).toFixed(0)}%${stats.flipped ? " (flipped)" : ""}  ${stats.reason}`, 16, 30);
       world.people.forEach((p) => {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = 3;
         ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
         ctx.fillStyle = "#fff";
-        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " sim=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}]${p.user && p.viaBody ? " (by clothes)" : ""}${p.brank ? " clothes: " + p.brank : ""} ${p.moving ? "walking" : "idle"}${p.waveInfo ? " arms:" + p.waveInfo.join("|") : ""}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
+        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " sim=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}]${p.user && p.viaBody ? " (by clothes)" : ""}${p.brank ? " clothes: " + p.brank : ""} ${p.moving ? "walking" : "idle"}${p.handInfo && p.handInfo.length ? " hands:" + p.handInfo.join("|") : p.waveInfo ? " arms:" + p.waveInfo.join("|") : ""}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
       });
     }
     requestAnimationFrame(frame2);

@@ -52,13 +52,13 @@ const DEFAULTS = {
     enabled: true, hours: 12,                               // fingerprints expire after this many hours (clothes change daily)
     minSimilarity: 0.55, margin: 0.15, votes: 3,            // colour overlap 0..1; best user must lead the other by margin; 3 of the last 4 checks agree
   },
-  mascot: { fixed: { enabled: true, height: 0.60, y: 0.97 },   // ALWAYS the same size and floor line for every mascot (fractions of the stage height); only x follows the person. enabled:false = size/depth follow each person
+  mascot: { fixed: { enabled: true, height: 0.52, y: 0.97 },   // ALWAYS the same size and floor line for every mascot (fractions of the stage height); only x follows the person. enabled:false = size/depth follow each person
     heightRatio: 0.58, maxHeight: 0.45, followOffset: 0.45, side: 'ahead',     // side: 'ahead' = the side the person faces, 'behind' = the other side
     lerp: 6, walkSpeed: 30, runSpeed: 520, floorMinY: 0.50, floorMaxY: 1.0 },   // heightRatio = mascot height / person height
   // ---- interactions (see js/interactions/) ----
   // bothUsers: true = as soon as BOTH registered users are in frame (any distance) their mascots run to the middle and wave.
   //   It plays once per visit: it re-arms when either user leaves the frame. false = old behaviour (any two people closer than 'trigger' px).
-  meet:    { bothUsers: true, trigger: 380, gap: 400, clip: 'wave', cooldownMs: 0, settleMs: 800,
+  meet:    { bothUsers: true, trigger: 380, gap: 370, clip: 'wave', cooldownMs: 0, settleMs: 800,
            passMargin: 60,   // mascots wave until the users have crossed by this many px; they then return to following their user
            maxMs: 0 },       // optional safety limit in ms (0 = wait as long as it takes)
   // The star: 3 s after the mascots start waving, an idle star appears above them. When a person waves at it (gesture detection, either user),
@@ -68,12 +68,14 @@ const DEFAULTS = {
              shake:    { frames: files('star/shake', 36), fps: 30 },
              confetti: { frames: files('confetti', 48),   fps: 30 },
              img: 'assets/accessory/goggles.png' },
+  hands:   { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.3, minSwings: 3, windowMs: 2000 },   // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
   wave:    { windowMs: 2000, minSwings: 3, minAmp: 0.14, holdMs: 700 },   // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
   // ---- camera / tracking ----
   tracking: {
     maxPeople: 4, faceThreshold: 0.35, matchDist: 260, dropMs: 1200, smooth: 0.35, version: '0.10.14',
     wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
     pose: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+    gesture: 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',
     selfie: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite',   // backup cutout model
   },
   camera: { w: 1280, h: 720 },                              // requested camera size (more pixels = better face recognition at a distance)

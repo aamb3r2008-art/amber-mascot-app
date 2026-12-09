@@ -4,7 +4,7 @@ import { detectWave } from './gestures.js';
 const { w: W, h: H } = C.stage;
 
 // camera (normalised, mirrored selfie view) -> stage pixels, "cover" fit
-function toStage(l, v) {
+export function toStage(l, v) {
   const s = Math.max(W / v.w, H / v.h);
   return { x: (1 - l.x) * v.w * s + (W - v.w * s) / 2, y: l.y * v.h * s + (H - v.h * s) / 2, vis: l.visibility ?? 1 };
 }
