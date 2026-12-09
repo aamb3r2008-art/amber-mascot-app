@@ -9,9 +9,9 @@ Press G for debug boxes. Stand far enough back that your whole body, feet includ
 - `js/gestures.js` gestures · `js/face.js` facial-recognition hook (to be filled in) · `js/tracker.js` camera→stage mapping
 - `js/cutout.js` – shows the real person (full body, background removed) using the pose model's segmentation mask; turn off with `cutout.enabled:false` in config
 
-## Who gets which mascot (face recognition)
+## Who gets which mascot (face recognition: OpenCV.js + YuNet + SFace)
 - `js/config.js` -> `users` lists the recognised people and the mascot each one owns (`mascots`). Only these people get a mascot.
-- `assets/faces/faces.json` holds face descriptors (numbers, no photos). Add more entries per user to improve matching from other angles.
-- **Calibrate with the real camera (recommended):** stand in view ALONE, press **E**, then **1** (or **2**). Follow the on-screen prompts (look at the camera, turn a little left/right). It saves 14 face samples for that user in this browser. Do this once per user, on the machine that runs the app. **Shift+C** clears the samples, **X** downloads them as a file.
-- Matching is strict on purpose: a person must match the same user several times in a row, be clearly closer to that user than the other, and be close enough to count (strangers get no mascot).
-- Face recognition needs the hosted (https) page or localhost. Opened as a plain file it falls back to giving mascots out in order of arrival.
+- How it works: the pose tracker finds each body, the head is cropped from the camera, **YuNet** finds the face and 5 landmarks, the face is aligned, **SFace** turns it into 128 numbers, and that is compared (cosine similarity) with the saved faces in `assets/faces/faces-sface.json` (numbers only, no photos).
+- **Calibrate with the real camera (recommended):** stand in view ALONE, press **E**, then **1** (or **2**). Follow the prompts (look at the camera, turn a little left/right). It saves 14 samples for that user in this browser. Do this once per user, on the machine that runs the app. **Shift+C** clears them, **X** downloads them.
+- Matching is strict on purpose: the same user must match several times in a row, be clearly more similar than the other user, and pass the similarity limit (strangers get no mascot). Press **G** to see each person's similarity to both users and why a face was skipped.
+- Face recognition needs the hosted (https) page or localhost. Opened as a plain file it falls back to giving mascots out in order of arrival. First load downloads about 52 MB of models (cached afterwards).

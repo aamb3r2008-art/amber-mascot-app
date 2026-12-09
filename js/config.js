@@ -22,19 +22,25 @@ const DEFAULTS = {
     { id: 'user2', name: 'User 2', mascot: 'robot', color: '#38bdf8', scale: 0.95 },
   ],
   face: {
-    enabled: true, descriptors: 'assets/faces/faces.json', models: 'assets/models', lib: 'assets/vendor/face-api.js',
-    threshold: 0.42,        // max face distance to count as a match once a user has camera samples (lower = stricter)
-    thresholdPhoto: 0.36,   // stricter limit while a user only has the saved photo (photo vs webcam differ a lot)
-    photoPenalty: 0.06,     // photo samples count as slightly farther than camera samples
-    margin: 0.07,           // best match must beat the other user by this much, otherwise nobody is chosen
-    votes: 3,               // a person must match the same user in this many of their last 4 checks (or one very close match)
-    instant: 0.28,          // distance under this = confident at once (needs camera samples)
-    minFacePx: 60,          // ignore faces smaller than this many camera pixels wide (too blurry to compare)
-    yaw: [0.33, 0.67],      // ignore faces turned too far sideways (nose position across the face: 0.5 = straight on)
-    enrolCount: 14,         // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
-    intervalMs: 150,    // how often one person's face is checked
-    recheckMs: 4000,    // re-verify an already-recognised person this often
-    fallback: 'order',  // if face recognition cannot load: 'order' = first person gets user 1, next gets user 2; 'none' = no mascots
+    enabled: true,
+    opencv: 'assets/vendor/opencv.js',                              // OpenCV.js (runs YuNet + SFace in the browser)
+    yunet: 'assets/models/face_detection_yunet_2023mar.onnx',        // YuNet: finds the face and 5 landmarks
+    sface: 'assets/models/face_recognition_sface_2021dec.onnx',      // SFace: turns an aligned face into 128 numbers
+    descriptors: 'assets/faces/faces-sface.json',                    // saved faces (numbers only, no photos)
+    // similarity is cosine similarity: 1.0 = identical, ~0 = different people. OpenCV's own cut-off is 0.363.
+    minSimilarity: 0.45,        // needed to count as a match once a user has camera samples
+    minSimilarityPhoto: 0.42,   // needed while a user only has the saved photo
+    photoPenalty: 0.05,         // photo samples count as slightly less similar than camera samples
+    margin: 0.12,               // best user must beat the other user by this much, otherwise nobody is chosen
+    votes: 3,                   // a person must match the same user in this many of their last 4 checks (or one very strong match)
+    instant: 0.65,              // similarity above this = confident at once (needs camera samples)
+    minDetect: 0.65,            // YuNet face confidence needed
+    minFacePx: 48,              // ignore faces smaller than this many camera pixels wide
+    yaw: [0.28, 0.72],          // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
+    enrolCount: 14,             // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
+    intervalMs: 150,            // how often one person's face is checked
+    recheckMs: 4000,            // re-verify an already-recognised person this often
+    fallback: 'order',          // if face recognition cannot load: 'order' = first person gets user 1, next gets user 2; 'none' = no mascots
   },
   mascot: { heightRatio: 0.58, maxHeight: 0.45, followOffset: 0.45, side: 'ahead',     // side: 'ahead' = the side the person faces, 'behind' = the other side
     lerp: 6, walkSpeed: 30, runSpeed: 520, floorMinY: 0.50, floorMaxY: 1.0 },   // heightRatio = mascot height / person height

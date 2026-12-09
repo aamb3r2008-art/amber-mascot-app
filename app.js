@@ -30,25 +30,33 @@
     ],
     face: {
       enabled: true,
-      descriptors: "assets/faces/faces.json",
-      models: "assets/models",
-      lib: "assets/vendor/face-api.js",
-      threshold: 0.42,
-      // max face distance to count as a match once a user has camera samples (lower = stricter)
-      thresholdPhoto: 0.36,
-      // stricter limit while a user only has the saved photo (photo vs webcam differ a lot)
-      photoPenalty: 0.06,
-      // photo samples count as slightly farther than camera samples
-      margin: 0.07,
-      // best match must beat the other user by this much, otherwise nobody is chosen
+      opencv: "assets/vendor/opencv.js",
+      // OpenCV.js (runs YuNet + SFace in the browser)
+      yunet: "assets/models/face_detection_yunet_2023mar.onnx",
+      // YuNet: finds the face and 5 landmarks
+      sface: "assets/models/face_recognition_sface_2021dec.onnx",
+      // SFace: turns an aligned face into 128 numbers
+      descriptors: "assets/faces/faces-sface.json",
+      // saved faces (numbers only, no photos)
+      // similarity is cosine similarity: 1.0 = identical, ~0 = different people. OpenCV's own cut-off is 0.363.
+      minSimilarity: 0.45,
+      // needed to count as a match once a user has camera samples
+      minSimilarityPhoto: 0.42,
+      // needed while a user only has the saved photo
+      photoPenalty: 0.05,
+      // photo samples count as slightly less similar than camera samples
+      margin: 0.12,
+      // best user must beat the other user by this much, otherwise nobody is chosen
       votes: 3,
-      // a person must match the same user in this many of their last 4 checks (or one very close match)
-      instant: 0.28,
-      // distance under this = confident at once (needs camera samples)
-      minFacePx: 60,
-      // ignore faces smaller than this many camera pixels wide (too blurry to compare)
-      yaw: [0.33, 0.67],
-      // ignore faces turned too far sideways (nose position across the face: 0.5 = straight on)
+      // a person must match the same user in this many of their last 4 checks (or one very strong match)
+      instant: 0.65,
+      // similarity above this = confident at once (needs camera samples)
+      minDetect: 0.65,
+      // YuNet face confidence needed
+      minFacePx: 48,
+      // ignore faces smaller than this many camera pixels wide
+      yaw: [0.28, 0.72],
+      // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
       enrolCount: 14,
       // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
       intervalMs: 150,
@@ -294,14 +302,14 @@
       this.mascot = null;
       this.votes = [];
     }
-    setUser(user, dist2) {
+    setUser(user, dist) {
       if (this.user === user) {
-        this.dist = dist2;
+        this.dist = dist;
         return;
       }
       this.user = user;
       this.color = user.color;
-      this.dist = dist2;
+      this.dist = dist;
       this.votes = [];
       this.mascot = new Mascot(this, user);
     }
@@ -553,11 +561,18 @@
   var F = CONFIG.face;
   var state = { status: "off", note: "" };
   var quality = { why: "", px: 0, yaw: 0 };
+  var cv = null;
+  var det = null;
+  var net = null;
   var db = [];
   var busy = false;
+  var enrolBusy = false;
   var lastRun = 0;
   var canvas = null;
-  var KEY = "mascot.faceExtra";
+  var lastSide = 320;
+  var getAll = () => [];
+  var KEY = "mascot.faceExtra.sface";
+  var TPL = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
   var loadScript = (src) => new Promise((ok, no) => {
     const s = document.createElement("script");
     s.src = src;
@@ -572,14 +587,27 @@
       return {};
     }
   };
+  var bytes = async (u) => {
+    const r = await fetch(u);
+    if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  };
   async function init() {
     if (!F.enabled) return;
     state.status = "loading";
     try {
-      if (!window.faceapi) await loadScript(F.lib);
-      const fa = window.faceapi;
-      await Promise.all([fa.nets.ssdMobilenetv1, fa.nets.faceLandmark68Net, fa.nets.faceRecognitionNet].map((n) => n.loadFromUri(F.models)));
-      const saved = await (await fetch(F.descriptors)).json(), add = extra();
+      if (!window.cv) await loadScript(F.opencv);
+      cv = window.cv;
+      if (cv instanceof Promise) cv = await cv;
+      else if (!cv.Mat) await new Promise((r) => {
+        cv.onRuntimeInitialized = r;
+      });
+      const [yn, sf, saved] = await Promise.all([bytes(F.yunet), bytes(F.sface), fetch(F.descriptors).then((r) => r.json())]);
+      cv.FS_createDataFile("/", "yunet.onnx", yn, true, false, false);
+      cv.FS_createDataFile("/", "sface.onnx", sf, true, false, false);
+      det = new cv.FaceDetectorYN("yunet.onnx", "", new cv.Size(320, 320), F.minDetect, 0.3, 50);
+      net = cv.readNetFromONNX("sface.onnx");
+      const add = extra();
       db = CONFIG.users.map((u) => ({ user: u, photo: (saved.users[u.id] || []).map((a) => Float32Array.from(a)), cam: (add[u.id] || []).map((a) => Float32Array.from(a)) }));
       if (!db.some((d) => d.photo.length || d.cam.length)) throw new Error("no saved faces in " + F.descriptors);
       state.status = "ready";
@@ -589,25 +617,23 @@
       state.note = e.message || String(e);
     }
   }
-  var dist = (a, b) => {
+  var dot = (a, b) => {
     let s = 0;
-    for (let i = 0; i < a.length; i++) {
-      const d = a[i] - b[i];
-      s += d * d;
-    }
-    return Math.sqrt(s);
+    for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+    return s;
   };
   var hasCam = (e) => e.cam.length >= 3;
   function match(desc) {
     const r = db.map((e) => {
-      const cs = e.cam.map((s) => dist(s, desc)).sort((a, b) => a - b).slice(0, 3), dc = cs.length ? cs.reduce((a, b) => a + b) / cs.length : 9, dp = e.photo.length ? Math.min(...e.photo.map((s) => dist(s, desc))) + F.photoPenalty : 9;
-      return { user: e.user, d: Math.min(dc, dp), limit: hasCam(e) ? F.threshold : F.thresholdPhoto };
-    }).sort((a, b) => a.d - b.d);
-    if (!r.length || r[0].d > r[0].limit) return null;
-    if (r[1] && r[1].d - r[0].d < F.margin) return null;
+      const cs = e.cam.map((s) => dot(s, desc)).sort((a, b) => b - a).slice(0, 3), sc = cs.length ? cs.reduce((a, b) => a + b) / cs.length : -1;
+      const sp = e.photo.length ? Math.max(...e.photo.map((s) => dot(s, desc))) - F.photoPenalty : -1;
+      return { user: e.user, s: Math.max(sc, sp), limit: hasCam(e) ? F.minSimilarity : F.minSimilarityPhoto };
+    }).sort((a, b) => b.s - a.s);
+    if (!r.length || r[0].s < r[0].limit) return null;
+    if (r[1] && r[0].s - r[1].s < F.margin) return null;
     return r[0];
   }
-  var rank = (desc) => db.map((e) => e.user.id + " " + Math.min(9, ...e.cam.map((s) => dist(s, desc)), ...e.photo.map((s) => dist(s, desc) + F.photoPenalty)).toFixed(2));
+  var rank = (desc) => db.map((e) => e.user.id + " " + Math.max(-1, ...e.cam.map((s) => dot(s, desc)), ...e.photo.map((s) => dot(s, desc) - F.photoPenalty)).toFixed(2));
   function crop(video2, h) {
     const vw = video2.videoWidth, vh = video2.videoHeight, side = Math.max(110, Math.min(h.s * vw * 1.35, vh));
     const cx = h.x * vw, cy = h.y * vh - side * 0.08, sx = Math.max(0, Math.min(vw - side, cx - side / 2)), sy = Math.max(0, Math.min(vh - side, cy - side / 2));
@@ -618,26 +644,69 @@
     x.drawImage(video2, sx, sy, side, side, 0, 0, 320, 320);
     return canvas;
   }
-  var lastSide = 320;
-  async function describe(source) {
-    const fa = window.faceapi, r = await fa.detectSingleFace(source, new fa.SsdMobilenetv1Options({ minConfidence: 0.3 })).withFaceLandmarks().withFaceDescriptor();
-    if (!r) {
-      quality.why = "no face";
-      return null;
+  function similarity(src, dst) {
+    const n = src.length;
+    let mx = 0, my = 0, tx = 0, ty = 0;
+    src.forEach((p) => {
+      mx += p[0] / n;
+      my += p[1] / n;
+    });
+    dst.forEach((p) => {
+      tx += p[0] / n;
+      ty += p[1] / n;
+    });
+    let a = 0, b = 0, v = 0;
+    for (let i = 0; i < n; i++) {
+      const sx = src[i][0] - mx, sy = src[i][1] - my, dx = dst[i][0] - tx, dy = dst[i][1] - ty;
+      a += sx * dx + sy * dy;
+      b += sx * dy - sy * dx;
+      v += sx * sx + sy * sy;
     }
-    const px = r.detection.box.width * lastSide / 320, L = r.landmarks.positions, yaw = (L[30].x - L[0].x) / (L[16].x - L[0].x);
-    quality.px = Math.round(px);
-    quality.yaw = +yaw.toFixed(2);
-    if (px < F.minFacePx) {
-      quality.why = `face too small (${Math.round(px)}px)`;
-      return null;
+    const c = a / v, d = b / v;
+    return [c, -d, tx - (c * mx - d * my), d, c, ty - (d * mx + c * my)];
+  }
+  function describe(source) {
+    const del = [];
+    const mat = (m) => (del.push(m), m);
+    try {
+      const rgba = mat(cv.imread(source)), bgr = mat(new cv.Mat());
+      cv.cvtColor(rgba, bgr, cv.COLOR_RGBA2BGR);
+      det.setInputSize(new cv.Size(bgr.cols, bgr.rows));
+      const faces = mat(new cv.Mat());
+      det.detect(bgr, faces);
+      if (faces.rows < 1) {
+        quality.why = "no face";
+        return null;
+      }
+      let bi = 0;
+      for (let i = 1; i < faces.rows; i++) if (faces.data32F[i * 15 + 14] > faces.data32F[bi * 15 + 14]) bi = i;
+      const d = faces.data32F.slice(bi * 15, bi * 15 + 15), px = d[2] * lastSide / 320;
+      const yaw = (d[8] - d[4]) / (d[6] - d[4] || 1);
+      quality.px = Math.round(px);
+      quality.yaw = +yaw.toFixed(2);
+      if (px < F.minFacePx) {
+        quality.why = `face too small (${Math.round(px)}px)`;
+        return null;
+      }
+      if (yaw < F.yaw[0] || yaw > F.yaw[1]) {
+        quality.why = "face turned sideways";
+        return null;
+      }
+      const pts = [0, 1, 2, 3, 4].map((i) => [d[4 + 2 * i], d[5 + 2 * i]]), M = mat(cv.matFromArray(2, 3, cv.CV_64F, similarity(pts, TPL)));
+      const al = mat(new cv.Mat());
+      cv.warpAffine(bgr, al, M, new cv.Size(112, 112), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
+      const blob = mat(cv.blobFromImage(al, 1, new cv.Size(112, 112), new cv.Scalar(0, 0, 0, 0), true, false));
+      net.setInput(blob);
+      const out = mat(net.forward()), f = Float32Array.from(out.data32F);
+      let n = 0;
+      for (const v of f) n += v * v;
+      n = Math.sqrt(n) || 1;
+      for (let i = 0; i < f.length; i++) f[i] /= n;
+      quality.why = "ok";
+      return f;
+    } finally {
+      del.forEach((m) => m.delete && m.delete());
     }
-    if (yaw < F.yaw[0] || yaw > F.yaw[1]) {
-      quality.why = "face turned sideways";
-      return null;
-    }
-    quality.why = "ok";
-    return r.descriptor;
   }
   async function update2(video2, people, now, set, clear) {
     if (state.status !== "ready" || busy || enrolBusy || now - lastRun < F.intervalMs) return;
@@ -649,17 +718,17 @@
     lastRun = now;
     p.faceTried = now;
     try {
-      const d = await describe(crop(video2, p.head));
+      const d = describe(crop(video2, p.head));
       p.faceSeen = !!d;
       if (d) {
         const m = match(d), v = p.votes || (p.votes = []);
-        p.lastDist = m ? m.d : null;
+        p.lastDist = m ? m.s : null;
         p.rank = rank(d).join("  ");
-        v.push({ u: m ? m.user : null, d: m ? m.d : null });
+        v.push({ u: m ? m.user : null, s: m ? m.s : null });
         if (v.length > 6) v.shift();
         if (m && p.user !== m.user) {
-          const same = v.slice(-4).filter((x) => x.u === m.user).length, entry = db.find((e) => e.user === m.user), sure = hasCam(entry) && m.d < F.instant;
-          if (same >= F.votes || sure) set(p, m.user, m.d);
+          const same = v.slice(-4).filter((x) => x.u === m.user).length, entry = db.find((e) => e.user === m.user), sure = hasCam(entry) && m.s > F.instant;
+          if (same >= F.votes || sure) set(p, m.user, m.s);
         }
         if (p.user && v.length >= 3 && v.slice(-3).every((x) => x.u !== p.user)) {
           clear(p);
@@ -671,7 +740,6 @@
     }
     busy = false;
   }
-  var enrolBusy = false;
   var PROMPTS = ["Look at the camera", "Look at the camera", "Turn a little LEFT", "Turn a little LEFT", "Look at the camera", "Turn a little RIGHT", "Turn a little RIGHT", "Look at the camera", "Chin up a little", "Chin down a little", "Look at the camera", "Smile", "Look at the camera", "Look at the camera"];
   async function guidedEnrol(video2, getPerson, user, say2) {
     if (state.status !== "ready") return say2("Face recognition is not ready yet");
@@ -683,7 +751,11 @@
       say2(`${user.name}: ${PROMPTS[got % PROMPTS.length]}  (${got}/${F.enrolCount})`);
       await new Promise((r) => setTimeout(r, 550));
       const p = getPerson();
-      const d = p && p.head && p.head.vis > 0.5 ? await describe(crop(video2, p.head)).catch(() => null) : null;
+      let d = null;
+      try {
+        d = p && p.head && p.head.vis > 0.5 ? describe(crop(video2, p.head)) : null;
+      } catch {
+      }
       if (d) {
         mine.push(Array.from(d, (v) => +v.toFixed(4)));
         got++;
@@ -695,13 +767,10 @@
     }
     const entry = db.find((x) => x.user.id === user.id);
     if (entry) entry.cam = mine.map((a) => Float32Array.from(a));
-    for (const p of getAll()) {
-      p.votes = [];
-    }
+    for (const p of getAll()) p.votes = [];
     enrolBusy = false;
     say2(got >= 3 ? `Saved ${got} face samples for ${user.name}` : "Could not see a face. Stand alone, face the camera and try again");
   }
-  var getAll = () => [];
   var bindPeople = (f) => {
     getAll = f;
   };
@@ -1000,7 +1069,7 @@
         ctx.lineWidth = 3;
         ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
         ctx.fillStyle = "#fff";
-        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " d=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}] ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
+        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " sim=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}] ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
       });
     }
     requestAnimationFrame(frame);
