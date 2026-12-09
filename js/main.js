@@ -61,13 +61,13 @@ function frame(now) {
     });
   }
   Object.assign(world, { t: now, dt, people: tracker.people });
-  if (!segTried && startedAt && world.people.length && cutout.failing() && now - startedAt > 2500) { segTried = true; initBackup(); }
+  if (C.cutout.enabled && !segTried && startedAt && world.people.length && cutout.failing() && now - startedAt > 2500) { segTried = true; initBackup(); }
   world.people.forEach(p => p.mascot.update(dt));
   engine.update(world);
 
   ctx.drawImage(imgs[C.stage.bg], 0, 0, C.stage.w, C.stage.h);
   cutout.draw(ctx);                                      // the real people (background removed), one colour each
-  if (world.people.length && cutout.failing()) {
+  if (C.cutout.enabled && world.people.length && cutout.failing()) {
     cutout.drawFigures(ctx, world.people);
     hint(`Background removal off (${cutout.stats.reason || 'no mask data'}). Showing outlines.`);
   }

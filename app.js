@@ -51,7 +51,16 @@
     },
     camera: { w: 960, h: 640 },
     // requested camera size (3:2 keeps the mask cheap)
-    cutout: { enabled: true, style: "video", glow: 22, glowColor: "#7dd3fc", lo: 0.35, hi: 0.65, invert: false },
+    cutout: {
+      enabled: false,
+      // false = background + mascots only (real people stand in front of the screen). true = also show the camera cutout of each person.
+      style: "video",
+      glow: 22,
+      glowColor: "#7dd3fc",
+      lo: 0.35,
+      hi: 0.65,
+      invert: false
+    },
     //  style: 'video' = real camera pixels, 'silhouette' = flat colour shape. glow = coloured rim (0 = off).
     people: { colors: ["#38bdf8", "#f472b6", "#fbbf24", "#4ade80", "#a78bfa", "#fb923c"] },
     // one colour per person on screen
@@ -685,7 +694,7 @@
       });
     }
     Object.assign(world, { t: now, dt, people: tracker.people });
-    if (!segTried && startedAt && world.people.length && failing() && now - startedAt > 2500) {
+    if (CONFIG.cutout.enabled && !segTried && startedAt && world.people.length && failing() && now - startedAt > 2500) {
       segTried = true;
       initBackup();
     }
@@ -693,7 +702,7 @@
     update2(world);
     ctx.drawImage(imgs[CONFIG.stage.bg], 0, 0, CONFIG.stage.w, CONFIG.stage.h);
     draw(ctx);
-    if (world.people.length && failing()) {
+    if (CONFIG.cutout.enabled && world.people.length && failing()) {
       drawFigures(ctx, world.people);
       hint(`Background removal off (${stats.reason || "no mask data"}). Showing outlines.`);
     }
