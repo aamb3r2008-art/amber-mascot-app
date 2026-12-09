@@ -133,9 +133,9 @@
       confetti: { frames: files("confetti", 48), fps: 30 },
       img: "assets/accessory/goggles.png"
     },
-    hands: { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.22, minSwings: 3, windowMs: 2500 },
+    hands: { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.16, minSwings: 3, windowMs: 3e3 },
     // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
-    wave: { windowMs: 2e3, minSwings: 3, minAmp: 0.14, holdMs: 700 },
+    wave: { windowMs: 2e3, minSwings: 3, minAmp: 0.12, holdMs: 700, holdUpMs: 900 },
     // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
     // ---- camera / tracking ----
     tracking: {
@@ -317,10 +317,16 @@
     person.waveInfo = [];
     (m.arms || []).forEach((a, i) => {
       const buf = bufs[i], w = a.w, e = a.e, wv = (w.vis ?? 1) > 0.3, ev = (e.vis ?? 1) > 0.3;
-      const raised = wv && (w.y < m.shoulderY + 0.3 * scale || ev && w.y < e.y - 0.15 * scale);
+      const tl = m.torsoLen || scale, raised = wv && (w.y < m.shoulderY + 0.55 * tl || ev && w.y < e.y - 0.1 * scale);
+      const high = wv && w.y < m.shoulderY - 0.05 * scale;
+      const up = person.upSince ||= [0, 0];
+      if (high) {
+        up[i] ||= t;
+        if (CONFIG.wave.holdUpMs && t - up[i] > CONFIG.wave.holdUpMs) any = true;
+      } else up[i] = 0;
       if (!raised) {
         buf.length = 0;
-        person.waveInfo[i] = "down";
+        person.waveInfo[i] = wv ? "down" : "unseen";
         return;
       }
       buf.push({ t, x: (w.x - (ev ? e.x : m.cx)) / scale });
@@ -338,7 +344,7 @@
           ext = b.x;
         } else if (dir > 0 && b.x > ext || dir < 0 && b.x < ext) ext = b.x;
       }
-      person.waveInfo[i] = `up ${swings2}/${minSwings}`;
+      person.waveInfo[i] = `${high ? "high" : "up"} ${swings2}/${minSwings}`;
       if (swings2 >= minSwings) any = true;
     });
     return any;
@@ -1263,6 +1269,10 @@
           ctx2.fill();
           ctx2.fillStyle = "#fff";
           ctx2.fillText(txt, 0, yy + 26);
+          const who = present(w)[0], dbg = `hands ${state2.status}(${state2.hands}) | ${who && who.handInfo && who.handInfo.length ? who.handInfo.join(",") : "-"} | arm ${who && who.waveInfo ? who.waveInfo.join("/") : "-"}`;
+          ctx2.font = "500 15px system-ui, sans-serif";
+          ctx2.fillStyle = "rgba(255,255,255,.75)";
+          ctx2.fillText(dbg, 0, yy + 62);
           ctx2.globalAlpha = 1;
         }
       } else if (s.phase === "leave") star(frame(M.idle, w.t, imgs2), 1 - ease(t / 400), 1 - ease(t / 400));

@@ -37,7 +37,9 @@ register({
       if (M.hint) {                                                                                                  // small label so people know what to do
         const txt = handState.status === 'failed' ? 'Hand model failed to load (press G)' : 'Wave to unlock!'; ctx.font = '600 22px system-ui, sans-serif'; ctx.textAlign = 'center';
         const tw = ctx.measureText(txt).width + 32, yy = S * 0.62; ctx.globalAlpha = born * 0.9; ctx.fillStyle = 'rgba(13,7,34,.75)'; ctx.beginPath(); ctx.roundRect(-tw / 2, yy, tw, 38, 19); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.fillText(txt, 0, yy + 26); ctx.globalAlpha = 1;
+        ctx.fillStyle = '#fff'; ctx.fillText(txt, 0, yy + 26);
+        const who = present(w)[0], dbg = `hands ${handState.status}(${handState.hands}) | ${who && who.handInfo && who.handInfo.length ? who.handInfo.join(',') : '-'} | arm ${who && who.waveInfo ? who.waveInfo.join('/') : '-'}`;   // live detection status, so it is clear what the camera sees
+        ctx.font = '500 15px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fillText(dbg, 0, yy + 62); ctx.globalAlpha = 1;
       }
     }
     else if (s.phase === 'leave') star(frame(M.idle, w.t, imgs), 1 - ease(t / 400), 1 - ease(t / 400));

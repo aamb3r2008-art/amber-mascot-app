@@ -68,8 +68,8 @@ const DEFAULTS = {
              shake:    { frames: files('star/shake', 36), fps: 30 },
              confetti: { frames: files('confetti', 48),   fps: 30 },
              img: 'assets/accessory/goggles.png' },
-  hands:   { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.22, minSwings: 3, windowMs: 2500 },   // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
-  wave:    { windowMs: 2000, minSwings: 3, minAmp: 0.14, holdMs: 700 },   // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
+  hands:   { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.16, minSwings: 3, windowMs: 3000 },   // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
+  wave:    { windowMs: 2000, minSwings: 3, minAmp: 0.12, holdMs: 700, holdUpMs: 900 },   // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
   // ---- camera / tracking ----
   tracking: {
     maxPeople: 4, faceThreshold: 0.35, matchDist: 260, dropMs: 1200, smooth: 0.35, version: '0.10.14',
