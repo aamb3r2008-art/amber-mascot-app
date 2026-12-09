@@ -1,6 +1,6 @@
 import { CONFIG as C } from '../config.js';
 import { register } from '../engine.js';
-// Both users in frame -> their mascots run to the middle and keep waving until the users have walked past each other, then go back to following them. (The mystery accessory is switched off for now: mystery.enabled.)
+// Both users in frame -> their mascots run to the middle and keep waving until the users have walked past each other, then go back to following them. The star (mystery.js) appears 3 s after they start waving.
 let armed = true, seenAt = 0, goneAt = 0;                                                   // 'bothUsers' bookkeeping
 register({
   id: 'meet', cooldownMs: C.meet.cooldownMs,
@@ -28,7 +28,7 @@ register({
   update(w, s) {
     if (!w.people.includes(s.L) || !w.people.includes(s.R)) return true;        // someone left: abort
     if (s.phase === 'run' && s.L.mascot.arrived && s.R.mascot.arrived) {
-      s.phase = 'act'; s.t0 = w.t; s.L.mascot.dir = 1; s.R.mascot.dir = -1;
+      s.phase = 'act'; s.t0 = w.t; w.meet = { L: s.L, R: s.R, t0: w.t }; s.L.mascot.dir = 1; s.R.mascot.dir = -1;   // w.meet: the star interaction listens to this
       for (const m of [s.L.mascot, s.R.mascot]) { m.hold = true; m.play(m.A[C.meet.clip] ? C.meet.clip : 'idle', { restart: true }); }
     }
     // they stay put and keep waving until the two users have walked past each other (left one is now to the right)
@@ -37,6 +37,6 @@ register({
   },
   end(w, s) {
     [s.L, s.R].forEach(p => p.mascot.release());
-    if (C.mystery.enabled && w.people.includes(s.L) && w.people.includes(s.R)) w.mystery = { a: s.L, b: s.R, born: w.t, revealed: false };
+    w.meet = null;
   },
 });

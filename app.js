@@ -1,6 +1,7 @@
 (() => {
   // js/config.js
   var seq = (dir, n) => Array.from({ length: n }, (_, i) => `assets/mascot/${dir}/${String(i).padStart(2, "0")}.png`);
+  var files = (dir, n, ext = "webp") => Array.from({ length: n }, (_, i) => `assets/${dir}/${String(i).padStart(2, "0")}.${ext}`);
   var pick = (dir, idx) => idx.map((i) => `assets/mascot/${dir}/${String(i).padStart(2, "0")}.png`);
   var DEFAULTS = {
     stage: { w: 1440, h: 960, bg: "assets/bg.png" },
@@ -114,7 +115,22 @@
       maxMs: 0
     },
     // optional safety limit in ms (0 = wait as long as it takes)
-    mystery: { enabled: false, img: "assets/accessory/mystery.png", hoverY: 110, showMs: 4e3, timeoutMs: 3e4 },
+    // The star: 3 s after the mascots start waving, an idle star appears above them. When a person waves at it (gesture detection, either user),
+    // it shakes, bursts into confetti and reveals the accessory. Pieces: star idle/shake frames, confetti frames, accessory image.
+    mystery: {
+      enabled: true,
+      afterMs: 3e3,
+      shakeMs: 1800,
+      showMs: 5e3,
+      starSize: 230,
+      burstSize: 680,
+      accessorySize: 340,
+      armMs: 600,
+      idle: { frames: files("star/idle", 48), fps: 24 },
+      shake: { frames: files("star/shake", 36), fps: 30 },
+      confetti: { frames: files("confetti", 48), fps: 30 },
+      img: "assets/accessory/goggles.png"
+    },
     wave: { windowMs: 1400, minSwings: 3, minAmp: 0.35 },
     // amplitude in shoulder-widths
     // ---- camera / tracking ----
@@ -161,7 +177,7 @@
 
   // js/assets.js
   async function load(C) {
-    const srcs = /* @__PURE__ */ new Set([C.stage.bg, C.mystery.img]);
+    const srcs = /* @__PURE__ */ new Set([C.stage.bg, C.mystery.img, ...C.mystery.idle.frames, ...C.mystery.shake.frames, ...C.mystery.confetti.frames]);
     [C.animations, ...Object.values(C.mascots)].forEach((set) => Object.values(set).forEach((a) => a.frames.forEach((f) => srcs.add(f))));
     const out = {};
     await Promise.all([...srcs].map((s) => new Promise((r) => {
@@ -391,7 +407,7 @@
       this.det = m.idx;
       if (!this.born) this.born = t;
       this.lastSeen = t;
-      this.waving = detectWave(this, m, t);
+      this.waving = detectWave(this, m, t) || typeof window !== "undefined" && !!window.__forceWave;
     }
   };
   var PeopleTracker = class {
@@ -824,9 +840,9 @@
         quality.why = "face turned sideways";
         return null;
       }
-      const pts = [0, 1, 2, 3, 4].map((i) => [d[4 + 2 * i], d[5 + 2 * i]]), M = mat(cv.matFromArray(2, 3, cv.CV_64F, similarity(pts, TPL)));
+      const pts = [0, 1, 2, 3, 4].map((i) => [d[4 + 2 * i], d[5 + 2 * i]]), M2 = mat(cv.matFromArray(2, 3, cv.CV_64F, similarity(pts, TPL)));
       const al = mat(new cv.Mat());
-      cv.warpAffine(bgr, al, M, new cv.Size(112, 112), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
+      cv.warpAffine(bgr, al, M2, new cv.Size(112, 112), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar());
       const blob = mat(cv.blobFromImage(al, 1, new cv.Size(112, 112), new cv.Scalar(0, 0, 0, 0), true, false));
       net.setInput(blob);
       const out = mat(net.forward()), f = Float32Array.from(out.data32F);
@@ -1016,6 +1032,7 @@
       if (s.phase === "run" && s.L.mascot.arrived && s.R.mascot.arrived) {
         s.phase = "act";
         s.t0 = w.t;
+        w.meet = { L: s.L, R: s.R, t0: w.t };
         s.L.mascot.dir = 1;
         s.R.mascot.dir = -1;
         for (const m of [s.L.mascot, s.R.mascot]) {
@@ -1028,58 +1045,98 @@
     },
     end(w, s) {
       [s.L, s.R].forEach((p) => p.mascot.release());
-      if (CONFIG.mystery.enabled && w.people.includes(s.L) && w.people.includes(s.R)) w.mystery = { a: s.L, b: s.R, born: w.t, revealed: false };
+      w.meet = null;
     }
   });
 
   // js/interactions/mystery.js
-  var anchor = (w) => {
-    const ps = [w.mystery.a, w.mystery.b].filter((p) => w.people.includes(p));
-    if (!ps.length) return null;
-    return { x: ps.reduce((s, p) => s + p.x, 0) / ps.length, y: Math.max(130, Math.min(...ps.map((p) => p.feetY - p.height)) - CONFIG.mystery.hoverY) };
+  var M = CONFIG.mystery;
+  var ease = (x) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
+  var back = (x) => (x = Math.min(1, Math.max(0, x)), 1 + 2.7 * (x - 1) ** 3 + 1.7 * (x - 1) ** 2);
+  var frame = (set, t, imgs2, loop = true) => {
+    const n = set.frames.length, f = Math.floor(t * set.fps / 1e3);
+    return imgs2[set.frames[loop ? f % n : Math.min(f, n - 1)]];
   };
+  function anchor(m) {
+    const ms = [m.L.mascot, m.R.mascot].filter(Boolean);
+    if (!ms.length) return null;
+    const top = Math.min(...ms.map((k) => k.y - k.h));
+    return { x: ms.reduce((a, k) => a + k.x, 0) / ms.length, y: Math.max(M.starSize * 0.62, top - M.starSize * 0.5) };
+  }
   register({
-    id: "mystery",
-    canStart: (w) => w.mystery && !w.mystery.revealed,
-    update(w) {
-      const m = w.mystery;
-      if (!m || !anchor(w) || !m.revealed && w.t - m.born > CONFIG.mystery.timeoutMs) {
-        w.mystery = null;
-        return true;
-      }
-      if (!m.revealed && w.people.some((p) => p.waving)) {
-        m.revealed = true;
-        m.at = w.t;
-      }
-      if (m.revealed && w.t - m.at > CONFIG.mystery.showMs) {
-        w.mystery = null;
-        return true;
-      }
+    id: "star",
+    cooldownMs: 0,
+    canStart(w) {
+      const m = w.meet;
+      if (M.enabled && m && !m.starUsed && w.t - m.t0 >= M.afterMs) return m;
+    },
+    start(w, m) {
+      m.starUsed = true;
+      return { m, phase: "idle", t0: w.t, at: anchor(m), armed: false };
+    },
+    update(w, s) {
+      const t = w.t - s.t0;
+      if (s.phase === "idle") {
+        const waving = [s.m.L, s.m.R].some((p) => p.waving);
+        if (!s.armed && t > M.armMs && !waving) s.armed = true;
+        if (s.armed && waving) {
+          s.phase = "shake";
+          s.t0 = w.t;
+        } else if (w.meet !== s.m) {
+          s.phase = "leave";
+          s.t0 = w.t;
+        }
+      } else if (s.phase === "leave") {
+        if (t > 400) return true;
+      } else if (s.phase === "shake") {
+        if (t > M.shakeMs) {
+          s.phase = "burst";
+          s.t0 = w.t;
+        }
+      } else if (t > M.showMs + 500) return true;
     },
     draw(ctx2, w, s, imgs2) {
-      const m = w.mystery, a = m && anchor(w);
-      if (!a) return;
-      const y = a.y + Math.sin(w.t / 300) * 6;
+      const t = w.t - s.t0, { x, y } = s.at, S = M.starSize;
       ctx2.save();
-      ctx2.translate(a.x, y);
-      if (!m.revealed) {
-        ctx2.shadowColor = "#c4b5fd";
-        ctx2.shadowBlur = 30;
-        ctx2.fillStyle = "#7c3aed";
-        ctx2.beginPath();
-        ctx2.roundRect(-45, -45, 90, 90, 18);
-        ctx2.fill();
-        ctx2.shadowBlur = 0;
-        ctx2.fillStyle = "#fff";
-        ctx2.font = "bold 60px system-ui";
-        ctx2.textAlign = "center";
-        ctx2.textBaseline = "middle";
-        ctx2.fillText("?", 0, 4);
+      ctx2.translate(x, y);
+      const star = (im, k, a = 1, jx = 0, jy = 0, bright = 0) => {
+        if (!im) return;
+        ctx2.globalAlpha = a;
+        if (bright && "filter" in ctx2) ctx2.filter = `brightness(${1 + bright})`;
+        ctx2.drawImage(im, -S * k / 2 + jx, -S * k / 2 + jy, S * k, S * k);
+        ctx2.filter = "none";
+        ctx2.globalAlpha = 1;
+      };
+      if (s.phase === "idle") {
+        const born = ease(t / 400), bob = Math.sin(w.t / 380) * 6;
+        star(frame(M.idle, w.t, imgs2), 0.3 + 0.7 * born, born, 0, bob);
+      } else if (s.phase === "leave") star(frame(M.idle, w.t, imgs2), 1 - ease(t / 400), 1 - ease(t / 400));
+      else if (s.phase === "shake") {
+        const p = Math.min(1, t / M.shakeMs), amp = 7 * ease(p), tt = t / 1e3 * 30;
+        star(frame(M.shake, t, imgs2), 1 + 0.16 * ease(p), 1, amp * (Math.sin(tt * 2.3) + 0.5 * Math.sin(tt * 5.1)), amp * Math.cos(tt * 2.9), 0.7 * ease((p - 0.82) / 0.18));
       } else {
-        const k = Math.min(1, (w.t - m.at) / 400), e = 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2, im = imgs2[CONFIG.mystery.img];
-        if (im) {
-          const h = 210 * e;
-          ctx2.drawImage(im, -h * im.width / im.height / 2, -h / 2, h * im.width / im.height, h);
+        if (t < 200) {
+          const g = ctx2.createRadialGradient(0, 0, 0, 0, 0, S * (0.5 + t / 200));
+          g.addColorStop(0, `rgba(255,246,220,${0.95 * (1 - t / 200)})`);
+          g.addColorStop(1, "rgba(255,246,220,0)");
+          ctx2.fillStyle = g;
+          ctx2.beginPath();
+          ctx2.arc(0, 0, S * 1.5, 0, 7);
+          ctx2.fill();
+        }
+        const fade = 1 - ease((t - M.showMs) / 500), im = imgs2[M.img], k = back((t - 100) / 520);
+        if (im && t > 100 && fade > 0) {
+          const hh = M.accessorySize * im.height / im.width * k, ww = M.accessorySize * k, bob = Math.sin(t / 380) * 5 * ease((t - 600) / 300);
+          ctx2.globalAlpha = Math.min(1, (t - 100) / 120) * fade;
+          ctx2.rotate(0.12 * (1 - ease((t - 100) / 520)) * Math.sin((t - 100) / 60));
+          ctx2.drawImage(im, -ww / 2, -hh / 2 + bob, ww, hh);
+          ctx2.rotate(0);
+          ctx2.globalAlpha = 1;
+        }
+        ctx2.setTransform(1, 0, 0, 1, 0, 0);
+        if (t * M.confetti.fps / 1e3 < M.confetti.frames.length) {
+          const c = frame(M.confetti, t, imgs2, false), B = M.burstSize;
+          if (c) ctx2.drawImage(c, x - B / 2, y - B / 2, B, B);
         }
       }
       ctx2.restore();
@@ -1202,7 +1259,7 @@
     ctx.fillText(text, CONFIG.stage.w / 2, CONFIG.stage.h - 74);
     ctx.restore();
   }
-  function frame(now) {
+  function frame2(now) {
     const dt = Math.min((now - last) / 1e3 || 0.016, 0.1);
     last = now;
     if (landmarker && video.readyState >= 2 && video.currentTime !== lastVT) {
@@ -1276,10 +1333,10 @@
         ctx.fillText(`#${p.id} ${p.user ? p.user.name + " sim=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}]${p.user && p.viaBody ? " (by clothes)" : ""}${p.brank ? " clothes: " + p.brank : ""} ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
       });
     }
-    requestAnimationFrame(frame);
+    requestAnimationFrame(frame2);
   }
   load(CONFIG).then((i) => {
     imgs = i;
-    requestAnimationFrame(frame);
+    requestAnimationFrame(frame2);
   });
 })();

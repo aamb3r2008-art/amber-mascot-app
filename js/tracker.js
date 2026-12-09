@@ -44,7 +44,7 @@ class Person {
     this.face += (m.face - this.face) * .2;
     if (!this.moving && Math.abs(this.face) > C.tracking.faceThreshold) this.dir = Math.sign(this.face);   // standing: the way the head points
     this.pts = m.pts; this.head = m.head; this.torso = m.torso; this.det = m.idx; if (!this.born) this.born = t;
-    this.lastSeen = t; this.waving = detectWave(this, m, t);
+    this.lastSeen = t; this.waving = detectWave(this, m, t) || (typeof window !== 'undefined' && !!window.__forceWave);   // __forceWave: test hook
   }
 }
 

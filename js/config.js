@@ -1,6 +1,7 @@
 // ===== Everything you will usually edit lives here =====
 const seq = (dir, n) => Array.from({ length: n }, (_, i) => `assets/mascot/${dir}/${String(i).padStart(2, '0')}.png`);
 
+const files = (dir, n, ext = 'webp') => Array.from({ length: n }, (_, i) => `assets/${dir}/${String(i).padStart(2, '0')}.${ext}`);
 const pick = (dir, idx) => idx.map(i => `assets/mascot/${dir}/${String(i).padStart(2, '0')}.png`);   // choose frames in any order
 
 const DEFAULTS = {
@@ -60,7 +61,13 @@ const DEFAULTS = {
   meet:    { bothUsers: true, trigger: 380, gap: 520, clip: 'wave', cooldownMs: 0, settleMs: 800,
            passMargin: 60,   // mascots wave until the users have crossed by this many px; they then return to following their user
            maxMs: 0 },       // optional safety limit in ms (0 = wait as long as it takes)
-  mystery: { enabled: false, img: 'assets/accessory/mystery.png', hoverY: 110, showMs: 4000, timeoutMs: 30000 },
+  // The star: 3 s after the mascots start waving, an idle star appears above them. When a person waves at it (gesture detection, either user),
+  // it shakes, bursts into confetti and reveals the accessory. Pieces: star idle/shake frames, confetti frames, accessory image.
+  mystery: { enabled: true, afterMs: 3000, shakeMs: 1800, showMs: 5000, starSize: 230, burstSize: 680, accessorySize: 340, armMs: 600,
+             idle:     { frames: files('star/idle', 48),  fps: 24 },
+             shake:    { frames: files('star/shake', 36), fps: 30 },
+             confetti: { frames: files('confetti', 48),   fps: 30 },
+             img: 'assets/accessory/goggles.png' },
   wave:    { windowMs: 1400, minSwings: 3, minAmp: 0.35 },   // amplitude in shoulder-widths
   // ---- camera / tracking ----
   tracking: {
