@@ -63,7 +63,7 @@ const DEFAULTS = {
            maxMs: 0 },       // optional safety limit in ms (0 = wait as long as it takes)
   // The star: 3 s after the mascots start waving, an idle star appears above them. When a person waves at it (gesture detection, either user),
   // it shakes, bursts into confetti and reveals the accessory. Pieces: star idle/shake frames, confetti frames, accessory image.
-  mystery: { enabled: true, afterMs: 3000, shakeMs: 1800, showMs: 5000, timeoutMs: 45000, hint: true, starSize: 210, burstSize: 620, accessorySize: 320, armMs: 600,
+  mystery: { enabled: true, afterMs: 2000, shakeMs: 1800, showMs: 5000, timeoutMs: 45000, hint: true, starSize: 210, burstSize: 620, accessorySize: 320, armMs: 600,
              idle:     { frames: files('star/idle', 48),  fps: 24 },
              shake:    { frames: files('star/shake', 36), fps: 30 },
              confetti: { frames: files('confetti', 48),   fps: 30 },

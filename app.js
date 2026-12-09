@@ -119,7 +119,7 @@
     // it shakes, bursts into confetti and reveals the accessory. Pieces: star idle/shake frames, confetti frames, accessory image.
     mystery: {
       enabled: true,
-      afterMs: 3e3,
+      afterMs: 2e3,
       shakeMs: 1800,
       showMs: 5e3,
       timeoutMs: 45e3,
