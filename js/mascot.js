@@ -2,12 +2,13 @@ import { CONFIG as C } from './config.js';
 const { w: W, h: H } = C.stage, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 export class Mascot {
-  constructor(person) {
-    this.p = person; this.x = person.x; this.y = person.feetY; this.h = Math.min(person.height * C.mascot.heightRatio, H * C.mascot.maxHeight);
+  constructor(person, user) {
+    this.A = { ...C.animations, ...(C.mascots[user.mascot] || {}) }; this.scale = user.scale || 1;   // this user's own animation set
+    this.p = person; this.x = person.x; this.y = person.feetY; this.h = Math.min(person.height * C.mascot.heightRatio, H * C.mascot.maxHeight) * this.scale;
     this.dir = 1; this.anim = 'idle'; this.t = 0; this.vx = 0; this.busy = false; this.hold = false; this.script = null;
   }
   play(name, { restart = false, onEnd = null } = {}) {       // interactions call this
-    if (!C.animations[name]) return;
+    if (!this.A[name]) return;
     if (this.anim !== name || restart) { this.anim = name; this.t = 0; } this.onEnd = onEnd;
   }
   followX() {                                                  // beside the legs, on the side the person faces
@@ -20,14 +21,14 @@ export class Mascot {
   get arrived() { return !!this.script && Math.hypot(this.script.x - this.x, this.script.y - this.y) < 6; }
 
   update(dt) {
-    const p = this.p, S = C.mascot, A = C.animations, ox = this.x;
+    const p = this.p, S = C.mascot, A = this.A, ox = this.x;
     let tx = this.script ? this.script.x : this.followX();
     let ty = this.script ? this.script.y : p.feetY;
     tx = clamp(tx, 0, W); ty = clamp(ty, H * S.floorMinY, H * S.floorMaxY);
     if (this.script) {
       const d = Math.hypot(tx - this.x, ty - this.y), step = Math.min(d, S.runSpeed * dt);
       if (d > 0) { this.x += (tx - this.x) / d * step; this.y += (ty - this.y) / d * step; }
-    } else { const k = 1 - Math.exp(-S.lerp * dt); this.x += (tx - this.x) * k; this.y += (ty - this.y) * k; this.h = Math.min(p.height * S.heightRatio, H * S.maxHeight); }
+    } else { const k = 1 - Math.exp(-S.lerp * dt); this.x += (tx - this.x) * k; this.y += (ty - this.y) * k; this.h = Math.min(p.height * S.heightRatio, H * S.maxHeight) * this.scale; }
     this.vx = (this.x - ox) / dt;
     const moving = Math.abs(this.vx) > S.walkSpeed;
     if (moving) this.dir = Math.sign(this.vx); else if (!this.script && !this.hold) this.dir = p.dir;
@@ -37,7 +38,7 @@ export class Mascot {
     if (!a.loop && this.onEnd && this.t * a.fps >= a.frames.length) { const cb = this.onEnd; this.onEnd = null; cb(); }
   }
   draw(ctx, imgs) {
-    const a = C.animations[this.anim], n = a.frames.length, f = Math.floor(this.t * a.fps);
+    const a = this.A[this.anim], n = a.frames.length, f = Math.floor(this.t * a.fps);
     const im = imgs[a.frames[a.loop ? f % n : Math.min(f, n - 1)]]; if (!im) return;
     const h = this.h, w = im.width / im.height * h;
     ctx.fillStyle = 'rgba(20,0,50,.35)'; ctx.beginPath(); ctx.ellipse(this.x, this.y, w * .38, h * .045, 0, 0, 7); ctx.fill();

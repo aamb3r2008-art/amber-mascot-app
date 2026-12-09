@@ -2,6 +2,7 @@ import { CONFIG as C } from './config.js';
 import { load } from './assets.js';
 import { PeopleTracker, measure } from './tracker.js';
 import * as cutout from './cutout.js';
+import * as face from './face.js';
 import * as engine from './engine.js';
 import './interactions/index.js';
 
@@ -10,7 +11,17 @@ const ui = document.getElementById('ui'), msg = document.getElementById('msg'), 
 canvas.width = C.stage.w; canvas.height = C.stage.h;
 let debug = C.debug, landmarker = null, lastVT = -1, last = 0, imgs = {}, startedAt = 0;
 let lib = null, fileset = null, seg = null, segTried = false, segActive = false;     // seg = backup person-cutout model
-addEventListener('keydown', e => { if (e.key.toLowerCase() === 'g') debug = !debug; });
+let enrolling = false, toast = '', toastAt = 0;
+const say = t => { toast = t; toastAt = performance.now(); };
+addEventListener('keydown', async e => {
+  const k = e.key.toLowerCase();
+  if (k === 'g') debug = !debug;
+  else if (k === 'e') { enrolling = !enrolling; say(enrolling ? 'Enrol: stand in view alone, press 1 or 2 to save your face as that user' : 'Enrol off'); }
+  else if (enrolling && /^[1-9]$/.test(k) && C.users[+k - 1]) {      // adds a face sample from the live camera to that user (this browser only)
+    const p = [...tracker.people].sort((a, b) => b.height - a.height)[0], u = C.users[+k - 1];
+    say(await face.enrol(video, p, u.id) ? `Saved a face sample for ${u.name}` : 'No face found. Face the camera and try again');
+  }
+});
 window.__appReady = true;                         // lets index.html detect a failed script load
 const tracker = new PeopleTracker(), world = { t: 0, dt: 0, people: [], mystery: null };
 
@@ -28,6 +39,7 @@ async function startCamera() {
     runningMode: 'VIDEO', numPoses: C.tracking.maxPeople, outputSegmentationMasks: C.cutout.enabled });
   landmarker = await step('Loading pose model', async () => { try { return await make('GPU'); } catch (e) { console.warn('GPU delegate failed, using CPU', e); return await make('CPU'); } });
   video.srcObject = stream; await video.play(); ui.classList.add('hidden'); startedAt = performance.now();
+  face.init();                                    // loads in the background: mascots appear as soon as it is ready
 }
 async function initBackup() {                     // second cutout model, loaded only if the pose masks are not working
   const make = delegate => lib.ImageSegmenter.createFromOptions(fileset, { baseOptions: { modelAssetPath: C.tracking.selfie, delegate },
@@ -62,7 +74,16 @@ function frame(now) {
   }
   Object.assign(world, { t: now, dt, people: tracker.people });
   if (C.cutout.enabled && !segTried && startedAt && world.people.length && cutout.failing() && now - startedAt > 2500) { segTried = true; initBackup(); }
-  world.people.forEach(p => p.mascot.update(dt));
+  face.update(video, world.people, now, (p, user, d) => {          // a face was matched to a user
+    const h = tracker.holder(user);
+    if (h && h !== p && now - h.lastSeen < 500) return;           // that user's mascot is already following someone else
+    if (p.user && p.user !== user && d > 0.4) return;             // do not switch identity on a weak match
+    p.setUser(user, d);
+  });
+  if (face.state.status === 'failed' && C.face.fallback === 'order')   // no face recognition available: hand out users in order of arrival
+    for (const p of world.people) if (!p.user) { const u = C.users.find(u => !tracker.holder(u)); if (u) p.setUser(u, 0); }
+  const owners = world.people.filter(p => p.mascot);                // only recognised people get a mascot
+  owners.forEach(p => p.mascot.update(dt));
   engine.update(world);
 
   ctx.drawImage(imgs[C.stage.bg], 0, 0, C.stage.w, C.stage.h);
@@ -71,15 +92,17 @@ function frame(now) {
     cutout.drawFigures(ctx, world.people);
     hint(`Background removal off (${cutout.stats.reason || 'no mask data'}). Showing outlines.`);
   }
-  [...world.people].sort((a, b) => a.mascot.y - b.mascot.y).forEach(p => p.mascot.draw(ctx, imgs));
+  [...owners].sort((a, b) => a.mascot.y - b.mascot.y).forEach(p => p.mascot.draw(ctx, imgs));
   engine.draw(ctx, world, imgs);
+  if (face.state.status === 'failed') hint(C.face.fallback === 'order' ? 'Face recognition unavailable (open the hosted page). Giving mascots out in order.' : 'Face recognition unavailable.');
+  if (now - toastAt < 3500) hint(toast);
   if (startedAt && !world.people.length && now - startedAt > 3500) hint('No person detected. Step back so your whole body is in view.');
   if (debug) {
     ctx.fillStyle = '#fff'; ctx.font = '20px monospace'; ctx.textAlign = 'left';
-    ctx.fillText(`people ${world.people.length}  cutout ${cutout.stats.mode} ${(cutout.stats.coverage * 100).toFixed(0)}%${cutout.stats.flipped ? ' (flipped)' : ''}  ${cutout.stats.reason}`, 16, 30);
+    ctx.fillText(`people ${world.people.length}  face ${face.state.status} cutout ${cutout.stats.mode} ${(cutout.stats.coverage * 100).toFixed(0)}%${cutout.stats.flipped ? ' (flipped)' : ''}  ${cutout.stats.reason}`, 16, 30);
     world.people.forEach(p => {
       ctx.strokeStyle = p.color; ctx.lineWidth = 3; ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
-      ctx.fillStyle = '#fff'; ctx.fillText(`#${p.id} ${p.moving ? 'walking' : 'idle'}${p.waving ? ' WAVE' : ''}`, p.x - 20, p.feetY - p.height - 6);
+      ctx.fillStyle = '#fff'; ctx.fillText(`#${p.id} ${p.user ? p.user.name + ' d=' + p.dist.toFixed(2) : 'unknown'} ${p.moving ? 'walking' : 'idle'}${p.waving ? ' WAVE' : ''}`, p.x - 20, p.feetY - p.height - 6);
     });
   }
   requestAnimationFrame(frame);

@@ -18,14 +18,20 @@ export function measure(pose, v) {
   const headY = Math.max(P[0].y - torso * .25, 0);
   return { cx: (P[23].x + P[24].x) / 2, feetY, headY, height: Math.max(feetY - headY, torso), pts: P, shoulderY: shY,
            sw: Math.abs(P[11].x - P[12].x) || 1, wrists: [P[15], P[16]].filter(p => p.vis > .4),
+           head: { x: pose[0].x, y: pose[0].y, s: Math.abs(pose[11].x - pose[12].x), vis: pose[0].visibility ?? 1, ears: Math.min(pose[7].visibility ?? 0, pose[8].visibility ?? 0) },   // normalised camera coords, used to crop the face
            face: P[0].vis > .5 ? (P[0].x - (P[11].x + P[12].x) / 2) / (Math.abs(P[11].x - P[12].x) || 1) : 0 };   // nose offset from shoulders: which way the head points
 }
 
 class Person {
+  setUser(user, dist) {                       // recognised: this person now owns that user's mascot (appears straight away)
+    if (this.user === user) { this.dist = dist; return; }
+    this.user = user; this.color = user.color; this.dist = dist;
+    this.mascot = new Mascot(this, user);
+  }
   constructor(id, color) { this.id = id; this.color = color; this.vx = 0; this.dir = 1; this.face = 0; this.waving = false; }
   observe(m, t) {
     const k = C.tracking.smooth, dt = Math.max((t - (this.lastSeen || t - 33)) / 1000, .001);
-    if (!this.mascot) { Object.assign(this, { x: m.cx, feetY: m.feetY, height: m.height }); this.mascot = new Mascot(this); }
+    if (this.x === undefined) Object.assign(this, { x: m.cx, feetY: m.feetY, height: m.height });
     else {
       const nx = this.x + (m.cx - this.x) * k;
       this.vx += ((nx - this.x) / dt - this.vx) * .3; this.x = nx;
@@ -35,13 +41,13 @@ class Person {
     if (this.moving) this.dir = Math.sign(this.vx);                       // walking: the direction of travel
     this.face += (m.face - this.face) * .2;
     if (!this.moving && Math.abs(this.face) > C.tracking.faceThreshold) this.dir = Math.sign(this.face);   // standing: the way the head points
-    this.pts = m.pts; this.det = m.idx; if (!this.born) this.born = t;
+    this.pts = m.pts; this.head = m.head; this.det = m.idx; if (!this.born) this.born = t;
     this.lastSeen = t; this.waving = detectWave(this, m, t);
   }
 }
 
 export class PeopleTracker {
-  people = []; nextId = 1;
+  people = []; nextId = 1; recent = [];       // recent = users whose person just left (so they get their mascot back instantly)
   update(meas, t) {                       // nearest-neighbour ID matching on x
     meas = meas.filter(m => m.height > H * 0.15).sort((a, b) => b.height - a.height);          // drop tiny false detections
     meas = meas.filter((m, i) => !meas.slice(0, i).some(k => Math.abs(k.cx - m.cx) < W * 0.10)); // two detections of one body count once
@@ -53,8 +59,17 @@ export class PeopleTracker {
         const pal = C.people.colors, used = new Set(this.people.map(p => p.color));
         best = new Person(this.nextId++, pal.find(c => !used.has(c)) || pal[0]); this.people.push(best);
       }
+      const fresh = best.x === undefined;
       used.add(best); best.observe(m, t);
+      if (fresh) this.inherit(best, m.cx, t);
     }
+    for (const p of this.people) if (t - p.lastSeen >= C.tracking.dropMs && p.user) this.recent.push({ user: p.user, x: p.x, t });
     this.people = this.people.filter(p => t - p.lastSeen < C.tracking.dropMs);
+    this.recent = this.recent.filter(r => t - r.t < 4000);
+  }
+  holder(user) { return this.people.find(p => p.user === user); }
+  inherit(p, x, t) {                           // a new track appearing where a recognised person just disappeared is that person
+    const r = this.recent.find(r => Math.abs(r.x - x) < 360 && !this.holder(r.user));
+    if (r) { p.setUser(r.user, 0.5); this.recent = this.recent.filter(k => k !== r); }
   }
 }

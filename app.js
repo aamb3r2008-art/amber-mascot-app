@@ -18,6 +18,32 @@
       // highfive: { frames: seq('highfive', 8), fps: 10, loop: false },  // played by the 'meet' interaction
       // wave:     { frames: seq('wave', 4),     fps: 8,  loop: false },
     },
+    // ---- who is who: each recognised user gets their own mascot (frames from assets/mascot/<folder>) ----
+    mascots: {
+      cat: { idle: { frames: [seq("walk", 8)[0]], fps: 1, loop: true }, walk: { frames: seq("walk", 8), fps: 10, loop: true } },
+      robot: { idle: { frames: [seq("robot", 7)[0]], fps: 1, loop: true }, walk: { frames: seq("robot", 7), fps: 10, loop: true } }
+    },
+    users: [
+      // only these people get a mascot. 'scale' sizes a mascot up or down.
+      { id: "user1", name: "User 1", mascot: "cat", color: "#f472b6", scale: 1 },
+      { id: "user2", name: "User 2", mascot: "robot", color: "#38bdf8", scale: 0.95 }
+    ],
+    face: {
+      enabled: true,
+      descriptors: "assets/faces/faces.json",
+      models: "assets/models",
+      lib: "assets/vendor/face-api.js",
+      threshold: 0.5,
+      // max face distance to count as a match (lower = stricter)
+      margin: 0.04,
+      // best match must beat the other user by this much
+      intervalMs: 280,
+      // how often one person's face is checked
+      recheckMs: 4e3,
+      // re-verify an already-recognised person this often
+      fallback: "order"
+      // if face recognition cannot load: 'order' = first person gets user 1, next gets user 2; 'none' = no mascots
+    },
     mascot: {
       heightRatio: 0.58,
       maxHeight: 0.45,
@@ -49,8 +75,8 @@
       selfie: "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
       // backup cutout model
     },
-    camera: { w: 960, h: 640 },
-    // requested camera size (3:2 keeps the mask cheap)
+    camera: { w: 1280, h: 720 },
+    // requested camera size (more pixels = better face recognition at a distance)
     cutout: {
       enabled: false,
       // false = background + mascots only (real people stand in front of the screen). true = also show the camera cutout of each person.
@@ -81,7 +107,7 @@
   // js/assets.js
   async function load(C) {
     const srcs = /* @__PURE__ */ new Set([C.stage.bg, C.mystery.img]);
-    Object.values(C.animations).forEach((a) => a.frames.forEach((f) => srcs.add(f)));
+    [C.animations, ...Object.values(C.mascots)].forEach((set) => Object.values(set).forEach((a) => a.frames.forEach((f) => srcs.add(f))));
     const out = {};
     await Promise.all([...srcs].map((s) => new Promise((r) => {
       const i = new Image();
@@ -102,11 +128,13 @@
   var { w: W, h: H } = CONFIG.stage;
   var clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   var Mascot = class {
-    constructor(person) {
+    constructor(person, user) {
+      this.A = { ...CONFIG.animations, ...CONFIG.mascots[user.mascot] || {} };
+      this.scale = user.scale || 1;
       this.p = person;
       this.x = person.x;
       this.y = person.feetY;
-      this.h = Math.min(person.height * CONFIG.mascot.heightRatio, H * CONFIG.mascot.maxHeight);
+      this.h = Math.min(person.height * CONFIG.mascot.heightRatio, H * CONFIG.mascot.maxHeight) * this.scale;
       this.dir = 1;
       this.anim = "idle";
       this.t = 0;
@@ -116,7 +144,7 @@
       this.script = null;
     }
     play(name, { restart = false, onEnd = null } = {}) {
-      if (!CONFIG.animations[name]) return;
+      if (!this.A[name]) return;
       if (this.anim !== name || restart) {
         this.anim = name;
         this.t = 0;
@@ -143,7 +171,7 @@
       return !!this.script && Math.hypot(this.script.x - this.x, this.script.y - this.y) < 6;
     }
     update(dt) {
-      const p = this.p, S = CONFIG.mascot, A = CONFIG.animations, ox = this.x;
+      const p = this.p, S = CONFIG.mascot, A = this.A, ox = this.x;
       let tx = this.script ? this.script.x : this.followX();
       let ty = this.script ? this.script.y : p.feetY;
       tx = clamp(tx, 0, W);
@@ -158,7 +186,7 @@
         const k = 1 - Math.exp(-S.lerp * dt);
         this.x += (tx - this.x) * k;
         this.y += (ty - this.y) * k;
-        this.h = Math.min(p.height * S.heightRatio, H * S.maxHeight);
+        this.h = Math.min(p.height * S.heightRatio, H * S.maxHeight) * this.scale;
       }
       this.vx = (this.x - ox) / dt;
       const moving = Math.abs(this.vx) > S.walkSpeed;
@@ -174,7 +202,7 @@
       }
     }
     draw(ctx2, imgs2) {
-      const a = CONFIG.animations[this.anim], n = a.frames.length, f = Math.floor(this.t * a.fps);
+      const a = this.A[this.anim], n = a.frames.length, f = Math.floor(this.t * a.fps);
       const im = imgs2[a.frames[a.loop ? f % n : Math.min(f, n - 1)]];
       if (!im) return;
       const h = this.h, w = im.width / im.height * h;
@@ -241,10 +269,22 @@
       shoulderY: shY,
       sw: Math.abs(P[11].x - P[12].x) || 1,
       wrists: [P[15], P[16]].filter((p) => p.vis > 0.4),
+      head: { x: pose[0].x, y: pose[0].y, s: Math.abs(pose[11].x - pose[12].x), vis: pose[0].visibility ?? 1, ears: Math.min(pose[7].visibility ?? 0, pose[8].visibility ?? 0) },
+      // normalised camera coords, used to crop the face
       face: P[0].vis > 0.5 ? (P[0].x - (P[11].x + P[12].x) / 2) / (Math.abs(P[11].x - P[12].x) || 1) : 0
     };
   }
   var Person = class {
+    setUser(user, dist2) {
+      if (this.user === user) {
+        this.dist = dist2;
+        return;
+      }
+      this.user = user;
+      this.color = user.color;
+      this.dist = dist2;
+      this.mascot = new Mascot(this, user);
+    }
     constructor(id, color) {
       this.id = id;
       this.color = color;
@@ -255,10 +295,8 @@
     }
     observe(m, t) {
       const k = CONFIG.tracking.smooth, dt = Math.max((t - (this.lastSeen || t - 33)) / 1e3, 1e-3);
-      if (!this.mascot) {
-        Object.assign(this, { x: m.cx, feetY: m.feetY, height: m.height });
-        this.mascot = new Mascot(this);
-      } else {
+      if (this.x === void 0) Object.assign(this, { x: m.cx, feetY: m.feetY, height: m.height });
+      else {
         const nx = this.x + (m.cx - this.x) * k;
         this.vx += ((nx - this.x) / dt - this.vx) * 0.3;
         this.x = nx;
@@ -270,6 +308,7 @@
       this.face += (m.face - this.face) * 0.2;
       if (!this.moving && Math.abs(this.face) > CONFIG.tracking.faceThreshold) this.dir = Math.sign(this.face);
       this.pts = m.pts;
+      this.head = m.head;
       this.det = m.idx;
       if (!this.born) this.born = t;
       this.lastSeen = t;
@@ -280,7 +319,9 @@
     constructor() {
       __publicField(this, "people", []);
       __publicField(this, "nextId", 1);
+      __publicField(this, "recent", []);
     }
+    // recent = users whose person just left (so they get their mascot back instantly)
     update(meas, t) {
       meas = meas.filter((m) => m.height > H2 * 0.15).sort((a, b) => b.height - a.height);
       meas = meas.filter((m, i) => !meas.slice(0, i).some((k) => Math.abs(k.cx - m.cx) < W2 * 0.1));
@@ -299,10 +340,24 @@
           best = new Person(this.nextId++, pal.find((c) => !used2.has(c)) || pal[0]);
           this.people.push(best);
         }
+        const fresh = best.x === void 0;
         used.add(best);
         best.observe(m, t);
+        if (fresh) this.inherit(best, m.cx, t);
       }
+      for (const p of this.people) if (t - p.lastSeen >= CONFIG.tracking.dropMs && p.user) this.recent.push({ user: p.user, x: p.x, t });
       this.people = this.people.filter((p) => t - p.lastSeen < CONFIG.tracking.dropMs);
+      this.recent = this.recent.filter((r) => t - r.t < 4e3);
+    }
+    holder(user) {
+      return this.people.find((p) => p.user === user);
+    }
+    inherit(p, x, t) {
+      const r = this.recent.find((r2) => Math.abs(r2.x - x) < 360 && !this.holder(r2.user));
+      if (r) {
+        p.setUser(r.user, 0.5);
+        this.recent = this.recent.filter((k) => k !== r);
+      }
     }
   };
 
@@ -474,12 +529,111 @@
     }
   }
 
+  // js/face.js
+  var F = CONFIG.face;
+  var state = { status: "off", note: "" };
+  var db = [];
+  var busy = false;
+  var lastRun = 0;
+  var canvas = null;
+  var KEY = "mascot.faceExtra";
+  var loadScript = (src) => new Promise((ok, no) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = ok;
+    s.onerror = () => no(new Error("could not load " + src));
+    document.head.appendChild(s);
+  });
+  var extra = () => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY) || "{}");
+    } catch {
+      return {};
+    }
+  };
+  async function init() {
+    if (!F.enabled) return;
+    state.status = "loading";
+    try {
+      if (!window.faceapi) await loadScript(F.lib);
+      const fa = window.faceapi;
+      await Promise.all([fa.nets.ssdMobilenetv1, fa.nets.faceLandmark68Net, fa.nets.faceRecognitionNet].map((n) => n.loadFromUri(F.models)));
+      const saved = await (await fetch(F.descriptors)).json(), add = extra();
+      db = CONFIG.users.map((u) => ({ user: u, sets: [...saved.users[u.id] || [], ...add[u.id] || []].map((a) => Float32Array.from(a)) }));
+      if (!db.some((d) => d.sets.length)) throw new Error("no saved faces in " + F.descriptors);
+      state.status = "ready";
+    } catch (e) {
+      console.warn("face recognition unavailable", e);
+      state.status = "failed";
+      state.note = e.message || String(e);
+    }
+  }
+  var dist = (a, b) => {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) {
+      const d = a[i] - b[i];
+      s += d * d;
+    }
+    return Math.sqrt(s);
+  };
+  function match(desc) {
+    const r = db.map((e) => ({ user: e.user, d: Math.min(...e.sets.map((s) => dist(s, desc)), 9) })).sort((a, b) => a.d - b.d);
+    if (!r.length || r[0].d > F.threshold) return null;
+    if (r[1] && r[1].d - r[0].d < F.margin) return null;
+    return r[0];
+  }
+  function crop(video2, h) {
+    const vw = video2.videoWidth, vh = video2.videoHeight, side = Math.max(110, Math.min(h.s * vw * 1.35, vh));
+    const cx = h.x * vw, cy = h.y * vh - side * 0.08, sx = Math.max(0, Math.min(vw - side, cx - side / 2)), sy = Math.max(0, Math.min(vh - side, cy - side / 2));
+    canvas || (canvas = document.createElement("canvas"));
+    canvas.width = canvas.height = 320;
+    const x = canvas.getContext("2d", { willReadFrequently: true });
+    x.drawImage(video2, sx, sy, side, side, 0, 0, 320, 320);
+    return canvas;
+  }
+  async function describe(source) {
+    const fa = window.faceapi, r = await fa.detectSingleFace(source, new fa.SsdMobilenetv1Options({ minConfidence: 0.3 })).withFaceLandmarks().withFaceDescriptor();
+    return r ? r.descriptor : null;
+  }
+  async function update2(video2, people, now, assign) {
+    if (state.status !== "ready" || busy || now - lastRun < F.intervalMs) return;
+    const cand = people.filter((p2) => p2.head && p2.head.vis > 0.5 && p2.head.s > 0.03 && (!p2.user ? now - (p2.faceTried || 0) > 400 : now - (p2.faceTried || 0) > F.recheckMs));
+    if (!cand.length) return;
+    cand.sort((a, b) => !!a.user - !!b.user || (a.faceTried || 0) - (b.faceTried || 0));
+    const p = cand[0];
+    busy = true;
+    lastRun = now;
+    p.faceTried = now;
+    try {
+      const d = await describe(crop(video2, p.head)), m = d && match(d);
+      p.faceSeen = !!d;
+      p.lastDist = m ? m.d : null;
+      if (m) assign(p, m.user, m.d);
+    } catch (e) {
+      console.warn("face check failed", e);
+    }
+    busy = false;
+  }
+  async function enrol(video2, person, userId) {
+    if (state.status !== "ready" || !person || !person.head) return false;
+    const d = await describe(crop(video2, person.head));
+    if (!d) return false;
+    const e = extra();
+    (e[userId] || (e[userId] = [])).push(Array.from(d, (v) => +v.toFixed(4)));
+    try {
+      localStorage.setItem(KEY, JSON.stringify(e));
+    } catch {
+    }
+    db.find((x) => x.user.id === userId)?.sets.push(Float32Array.from(d));
+    return true;
+  }
+
   // js/engine.js
   var reg = [];
   var active2 = /* @__PURE__ */ new Map();
   var cool = {};
   var register = (d) => reg.push(d);
-  function update2(w) {
+  function update3(w) {
     for (const d of reg) if (!active2.has(d.id) && w.t >= (cool[d.id] || 0)) {
       const hit = d.canStart(w);
       if (hit) active2.set(d.id, { d, s: d.start?.(w, hit) || {} });
@@ -516,7 +670,7 @@
         s.R.mascot.dir = -1;
         for (const m of [s.L.mascot, s.R.mascot]) {
           m.hold = true;
-          m.play(CONFIG.animations[CONFIG.meet.clip] ? CONFIG.meet.clip : "idle", { restart: true });
+          m.play(m.A[CONFIG.meet.clip] ? CONFIG.meet.clip : "idle", { restart: true });
         }
       }
       return s.phase === "act" && w.t - s.t0 > CONFIG.meet.clipMs;
@@ -582,14 +736,14 @@
   });
 
   // js/main.js
-  var canvas = document.getElementById("stage");
-  var ctx = canvas.getContext("2d");
+  var canvas2 = document.getElementById("stage");
+  var ctx = canvas2.getContext("2d");
   var video = document.getElementById("cam");
   var ui = document.getElementById("ui");
   var msg = document.getElementById("msg");
   var btn = document.getElementById("start");
-  canvas.width = CONFIG.stage.w;
-  canvas.height = CONFIG.stage.h;
+  canvas2.width = CONFIG.stage.w;
+  canvas2.height = CONFIG.stage.h;
   var debug = CONFIG.debug;
   var landmarker = null;
   var lastVT = -1;
@@ -601,8 +755,23 @@
   var seg = null;
   var segTried = false;
   var segActive = false;
-  addEventListener("keydown", (e) => {
-    if (e.key.toLowerCase() === "g") debug = !debug;
+  var enrolling = false;
+  var toast = "";
+  var toastAt = 0;
+  var say = (t) => {
+    toast = t;
+    toastAt = performance.now();
+  };
+  addEventListener("keydown", async (e) => {
+    const k = e.key.toLowerCase();
+    if (k === "g") debug = !debug;
+    else if (k === "e") {
+      enrolling = !enrolling;
+      say(enrolling ? "Enrol: stand in view alone, press 1 or 2 to save your face as that user" : "Enrol off");
+    } else if (enrolling && /^[1-9]$/.test(k) && CONFIG.users[+k - 1]) {
+      const p = [...tracker.people].sort((a, b) => b.height - a.height)[0], u = CONFIG.users[+k - 1];
+      say(await enrol(video, p, u.id) ? `Saved a face sample for ${u.name}` : "No face found. Face the camera and try again");
+    }
   });
   window.__appReady = true;
   var tracker = new PeopleTracker();
@@ -639,6 +808,7 @@
     await video.play();
     ui.classList.add("hidden");
     startedAt = performance.now();
+    init();
   }
   async function initBackup() {
     const make = (delegate) => lib.ImageSegmenter.createFromOptions(fileset, {
@@ -698,28 +868,43 @@
       segTried = true;
       initBackup();
     }
-    world.people.forEach((p) => p.mascot.update(dt));
-    update2(world);
+    update2(video, world.people, now, (p, user, d) => {
+      const h = tracker.holder(user);
+      if (h && h !== p && now - h.lastSeen < 500) return;
+      if (p.user && p.user !== user && d > 0.4) return;
+      p.setUser(user, d);
+    });
+    if (state.status === "failed" && CONFIG.face.fallback === "order") {
+      for (const p of world.people) if (!p.user) {
+        const u = CONFIG.users.find((u2) => !tracker.holder(u2));
+        if (u) p.setUser(u, 0);
+      }
+    }
+    const owners = world.people.filter((p) => p.mascot);
+    owners.forEach((p) => p.mascot.update(dt));
+    update3(world);
     ctx.drawImage(imgs[CONFIG.stage.bg], 0, 0, CONFIG.stage.w, CONFIG.stage.h);
     draw(ctx);
     if (CONFIG.cutout.enabled && world.people.length && failing()) {
       drawFigures(ctx, world.people);
       hint(`Background removal off (${stats.reason || "no mask data"}). Showing outlines.`);
     }
-    [...world.people].sort((a, b) => a.mascot.y - b.mascot.y).forEach((p) => p.mascot.draw(ctx, imgs));
+    [...owners].sort((a, b) => a.mascot.y - b.mascot.y).forEach((p) => p.mascot.draw(ctx, imgs));
     draw2(ctx, world, imgs);
+    if (state.status === "failed") hint(CONFIG.face.fallback === "order" ? "Face recognition unavailable (open the hosted page). Giving mascots out in order." : "Face recognition unavailable.");
+    if (now - toastAt < 3500) hint(toast);
     if (startedAt && !world.people.length && now - startedAt > 3500) hint("No person detected. Step back so your whole body is in view.");
     if (debug) {
       ctx.fillStyle = "#fff";
       ctx.font = "20px monospace";
       ctx.textAlign = "left";
-      ctx.fillText(`people ${world.people.length}  cutout ${stats.mode} ${(stats.coverage * 100).toFixed(0)}%${stats.flipped ? " (flipped)" : ""}  ${stats.reason}`, 16, 30);
+      ctx.fillText(`people ${world.people.length}  face ${state.status} cutout ${stats.mode} ${(stats.coverage * 100).toFixed(0)}%${stats.flipped ? " (flipped)" : ""}  ${stats.reason}`, 16, 30);
       world.people.forEach((p) => {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = 3;
         ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
         ctx.fillStyle = "#fff";
-        ctx.fillText(`#${p.id} ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
+        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " d=" + p.dist.toFixed(2) : "unknown"} ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
       });
     }
     requestAnimationFrame(frame);

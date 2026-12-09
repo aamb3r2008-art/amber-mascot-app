@@ -12,6 +12,23 @@ const DEFAULTS = {
     // highfive: { frames: seq('highfive', 8), fps: 10, loop: false },  // played by the 'meet' interaction
     // wave:     { frames: seq('wave', 4),     fps: 8,  loop: false },
   },
+  // ---- who is who: each recognised user gets their own mascot (frames from assets/mascot/<folder>) ----
+  mascots: {
+    cat:   { idle: { frames: [seq('walk', 8)[0]],  fps: 1,  loop: true }, walk: { frames: seq('walk', 8),  fps: 10, loop: true } },
+    robot: { idle: { frames: [seq('robot', 7)[0]], fps: 1,  loop: true }, walk: { frames: seq('robot', 7), fps: 10, loop: true } },
+  },
+  users: [                                                  // only these people get a mascot. 'scale' sizes a mascot up or down.
+    { id: 'user1', name: 'User 1', mascot: 'cat',   color: '#f472b6', scale: 1.0 },
+    { id: 'user2', name: 'User 2', mascot: 'robot', color: '#38bdf8', scale: 0.95 },
+  ],
+  face: {
+    enabled: true, descriptors: 'assets/faces/faces.json', models: 'assets/models', lib: 'assets/vendor/face-api.js',
+    threshold: 0.50,    // max face distance to count as a match (lower = stricter)
+    margin: 0.04,       // best match must beat the other user by this much
+    intervalMs: 280,    // how often one person's face is checked
+    recheckMs: 4000,    // re-verify an already-recognised person this often
+    fallback: 'order',  // if face recognition cannot load: 'order' = first person gets user 1, next gets user 2; 'none' = no mascots
+  },
   mascot: { heightRatio: 0.58, maxHeight: 0.45, followOffset: 0.45, side: 'ahead',     // side: 'ahead' = the side the person faces, 'behind' = the other side
     lerp: 6, walkSpeed: 30, runSpeed: 520, floorMinY: 0.50, floorMaxY: 1.0 },   // heightRatio = mascot height / person height
   // ---- interactions (see js/interactions/) ----
@@ -25,7 +42,7 @@ const DEFAULTS = {
     pose: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
     selfie: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite',   // backup cutout model
   },
-  camera: { w: 960, h: 640 },                               // requested camera size (3:2 keeps the mask cheap)
+  camera: { w: 1280, h: 720 },                              // requested camera size (more pixels = better face recognition at a distance)
   cutout: { enabled: false,   // false = background + mascots only (real people stand in front of the screen). true = also show the camera cutout of each person.
      style: 'video', glow: 22, glowColor: '#7dd3fc', lo: 0.35, hi: 0.65, invert: false },
   //  style: 'video' = real camera pixels, 'silhouette' = flat colour shape. glow = coloured rim (0 = off).

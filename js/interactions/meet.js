@@ -17,7 +17,7 @@ register({
     if (!w.people.includes(s.L) || !w.people.includes(s.R)) return true;        // someone left: abort
     if (s.phase === 'run' && s.L.mascot.arrived && s.R.mascot.arrived) {
       s.phase = 'act'; s.t0 = w.t; s.L.mascot.dir = 1; s.R.mascot.dir = -1;
-      for (const m of [s.L.mascot, s.R.mascot]) { m.hold = true; m.play(C.animations[C.meet.clip] ? C.meet.clip : 'idle', { restart: true }); }
+      for (const m of [s.L.mascot, s.R.mascot]) { m.hold = true; m.play(m.A[C.meet.clip] ? C.meet.clip : 'idle', { restart: true }); }
     }
     return s.phase === 'act' && w.t - s.t0 > C.meet.clipMs;
   },

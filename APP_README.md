@@ -8,3 +8,9 @@ Press G for debug boxes. Stand far enough back that your whole body, feet includ
 - New interaction: add `js/interactions/<name>.js` calling `register({...})` (see meet.js), import it in `interactions/index.js`
 - `js/gestures.js` gestures · `js/face.js` facial-recognition hook (to be filled in) · `js/tracker.js` camera→stage mapping
 - `js/cutout.js` – shows the real person (full body, background removed) using the pose model's segmentation mask; turn off with `cutout.enabled:false` in config
+
+## Who gets which mascot (face recognition)
+- `js/config.js` -> `users` lists the recognised people and the mascot each one owns (`mascots`). Only these people get a mascot.
+- `assets/faces/faces.json` holds face descriptors (numbers, no photos). Add more entries per user to improve matching from other angles.
+- Press **E**, then **1** or **2**, while one person stands facing the camera: saves a face sample from the live camera for that user (this browser only). Best way to improve accuracy.
+- Face recognition needs the hosted (https) page or localhost. Opened as a plain file it falls back to giving mascots out in order of arrival.
