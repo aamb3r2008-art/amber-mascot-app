@@ -81,6 +81,7 @@ function frame(now) {
   }, p => p.clearUser());                                          // clear: this person turned out not to be that user
   if (face.state.status === 'failed' && C.face.fallback === 'order')   // no face recognition available: hand out users in order of arrival
     for (const p of world.people) if (!p.user) { const u = C.users.find(u => !tracker.holder(u)); if (u) p.setUser(u, 0); }
+  if (C.face.holdMs) for (const p of world.people) if (p.user && now - p.confirmedAt > C.face.holdMs) p.clearUser();   // not confirmed by a face for too long: mascot disappears
   const owners = world.people.filter(p => p.mascot);                // only recognised people get a mascot
   owners.forEach(p => p.mascot.update(dt));
   engine.update(world);

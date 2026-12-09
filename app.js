@@ -39,23 +39,25 @@
       descriptors: "assets/faces/faces-sface.json",
       // saved faces (numbers only, no photos)
       // similarity is cosine similarity: 1.0 = identical, ~0 = different people. OpenCV's own cut-off is 0.363.
-      minSimilarity: 0.45,
+      minSimilarity: 0.5,
       // needed to count as a match once a user has camera samples
       minSimilarityPhoto: 0.42,
       // needed while a user only has the saved photo
       photoPenalty: 0.05,
       // photo samples count as slightly less similar than camera samples
-      margin: 0.12,
+      margin: 0.15,
       // best user must beat the other user by this much, otherwise nobody is chosen
+      holdMs: 8e3,
+      // a mascot disappears if the face has not matched its user for this long (face turned away, or a stranger). 0 = keep until the person is lost
       votes: 3,
       // a person must match the same user in this many of their last 4 checks (or one very strong match)
       instant: 0.65,
       // similarity above this = confident at once (needs camera samples)
-      minDetect: 0.65,
+      minDetect: 0.75,
       // YuNet face confidence needed
       minFacePx: 48,
       // ignore faces smaller than this many camera pixels wide
-      yaw: [0.28, 0.72],
+      yaw: [0.32, 0.68],
       // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
       enrolCount: 14,
       // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
@@ -311,6 +313,7 @@
       this.color = user.color;
       this.dist = dist;
       this.votes = [];
+      this.confirmedAt = performance.now();
       this.mascot = new Mascot(this, user);
     }
     constructor(id, color) {
@@ -384,6 +387,7 @@
       const r = this.recent.find((r2) => Math.abs(r2.x - x) < 260 && !this.holder(r2.user));
       if (r) {
         p.setUser(r.user, 0.5);
+        p.confirmedAt = t - CONFIG.face.holdMs + 2500;
         this.recent = this.recent.filter((k) => k !== r);
       }
     }
@@ -726,6 +730,10 @@
         p.rank = rank(d).join("  ");
         v.push({ u: m ? m.user : null, s: m ? m.s : null });
         if (v.length > 6) v.shift();
+        if (m && p.user === m.user) {
+          p.confirmedAt = now;
+          p.dist = m.s;
+        }
         if (m && p.user !== m.user) {
           const same = v.slice(-4).filter((x) => x.u === m.user).length, entry = db.find((e) => e.user === m.user), sure = hasCam(entry) && m.s > F.instant;
           if (same >= F.votes || sure) set(p, m.user, m.s);
@@ -1044,6 +1052,9 @@
         const u = CONFIG.users.find((u2) => !tracker.holder(u2));
         if (u) p.setUser(u, 0);
       }
+    }
+    if (CONFIG.face.holdMs) {
+      for (const p of world.people) if (p.user && now - p.confirmedAt > CONFIG.face.holdMs) p.clearUser();
     }
     const owners = world.people.filter((p) => p.mascot);
     owners.forEach((p) => p.mascot.update(dt));

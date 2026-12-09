@@ -26,7 +26,7 @@ class Person {
   clearUser() { this.user = null; this.mascot = null; this.votes = []; }
   setUser(user, dist) {                       // recognised: this person now owns that user's mascot (appears straight away)
     if (this.user === user) { this.dist = dist; return; }
-    this.user = user; this.color = user.color; this.dist = dist; this.votes = [];
+    this.user = user; this.color = user.color; this.dist = dist; this.votes = []; this.confirmedAt = performance.now();
     this.mascot = new Mascot(this, user);
   }
   constructor(id, color) { this.id = id; this.color = color; this.vx = 0; this.dir = 1; this.face = 0; this.waving = false; }
@@ -71,6 +71,7 @@ export class PeopleTracker {
   holder(user) { return this.people.find(p => p.user === user); }
   inherit(p, x, t) {                           // a new track appearing where a recognised person just disappeared is that person
     const r = this.recent.find(r => Math.abs(r.x - x) < 260 && !this.holder(r.user));
-    if (r) { p.setUser(r.user, 0.5); this.recent = this.recent.filter(k => k !== r); }
+    if (r) { p.setUser(r.user, 0.5); p.confirmedAt = t - C.face.holdMs + 2500;   // provisional: must be confirmed by a face match within 2.5 s
+      this.recent = this.recent.filter(k => k !== r); }
   }
 }

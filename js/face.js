@@ -92,6 +92,7 @@ export async function update(video, people, now, set, clear) {
     if (d) {
       const m = match(d), v = (p.votes ||= []); p.lastDist = m ? m.s : null; p.rank = rank(d).join('  ');
       v.push({ u: m ? m.user : null, s: m ? m.s : null }); if (v.length > 6) v.shift();
+      if (m && p.user === m.user) { p.confirmedAt = now; p.dist = m.s; }            // face matches the current owner: identity re-confirmed
       if (m && p.user !== m.user) {
         const same = v.slice(-4).filter(x => x.u === m.user).length, entry = db.find(e => e.user === m.user), sure = hasCam(entry) && m.s > F.instant;
         if (same >= F.votes || sure) set(p, m.user, m.s);
