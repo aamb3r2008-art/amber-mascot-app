@@ -7,7 +7,7 @@ import * as look from './appearance.js';
 const F = C.face;
 export const state = { status: 'off', note: '' };          // 'off' | 'loading' | 'ready' | 'failed'
 export const quality = { why: '', px: 0, yaw: 0 };         // why the last face check was skipped (shown with G)
-let cv = null, det = null, net = null, db = [], busy = false, enrolBusy = false, lastRun = 0, canvas = null, lastSide = 320, getAll = () => [];
+let cv = null, det = null, net = null, db = [], busy = false, enrolBusy = false, lastRun = 0, lastDur = 0, canvas = null, lastSide = 320, getAll = () => [];
 const KEY = 'mascot.faceExtra.sface';
 const TPL = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];   // standard 112x112 landmark layout
 
@@ -83,13 +83,13 @@ function describe(source) {                        // -> Float32Array(128) norma
 // Called every frame. Checks at most one person per interval; people not yet recognised go first.
 // Identity is decided by VOTING over several checks, so one odd frame cannot hand a mascot to the wrong person.
 export async function update(video, people, now, set, clear) {
-  if (state.status !== 'ready' || busy || enrolBusy || now - lastRun < F.intervalMs) return;
-  const cand = people.filter(p => p.head && p.head.vis > 0.5 && p.head.s > 0.03 && (!p.user ? now - (p.faceTried || 0) > F.intervalMs : now - (p.faceTried || 0) > F.recheckMs / 3));
+  if (state.status !== 'ready' || busy || enrolBusy || now - lastRun < Math.max(F.intervalMs, lastDur * 4)) return;   // never use more than ~1/5 of the time: slow computers check less often
+  const cand = people.filter(p => p.head && p.head.vis > 0.5 && p.head.s > 0.03 && (!p.user ? now - (p.faceTried || 0) > (p.faceGap || F.intervalMs) : now - (p.faceTried || 0) > F.recheckMs / 2));
   if (!cand.length) return;
   cand.sort((a, b) => (!!a.user - !!b.user) || (a.faceTried || 0) - (b.faceTried || 0));   // unrecognised first, then whoever was checked longest ago
-  const p = cand[0]; busy = true; lastRun = now; p.faceTried = now;
+  const p = cand[0]; busy = true; lastRun = now; p.faceTried = now; const t0 = performance.now();
   try {
-    const d = describe(crop(video, p.head)); p.faceSeen = !!d;
+    const d = describe(crop(video, p.head)); p.faceSeen = !!d; p.faceGap = d ? F.intervalMs : Math.min(F.unknownMaxMs, (p.faceGap || F.intervalMs) * 1.4);   // no usable face: look again less and less often
     if (d) {
       const m = match(d), v = (p.votes ||= []); p.lastDist = m ? m.s : null; p.rank = rank(d).join('  ');
       v.push({ u: m ? m.user : null, s: m ? m.s : null }); if (v.length > 6) v.shift();
@@ -101,7 +101,7 @@ export async function update(video, people, now, set, clear) {
       if (p.user && v.length >= 3 && v.slice(-3).every(x => x.u !== p.user)) { clear(p); p.votes = []; }   // three checks in a row say it is not them: remove the mascot
     }
   } catch (e) { console.warn('face check failed', e); }
-  busy = false;
+  lastDur = performance.now() - t0; state.ms = Math.round(lastDur); busy = false;
 }
 // Clothing fallback: when a face cannot be read (turned away), colours of the torso keep or give the right mascot.
 // Fingerprints are learned from face-confirmed people, so the first face match of the day also teaches the app what each user is wearing.

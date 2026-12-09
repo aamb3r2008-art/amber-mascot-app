@@ -76,7 +76,8 @@ function frame(now) {
   }
   Object.assign(world, { t: now, dt, people: tracker.people });
   if (C.cutout.enabled && !segTried && startedAt && world.people.length && cutout.failing() && now - startedAt > 2500) { segTried = true; initBackup(); }
-  hands.update(video, world.people, now);         // hands -> extends person.waveUntil while someone waves
+  if (world.wantHands || C.debug) hands.update(video, world.people, now);   // hands -> extends person.waveUntil while someone waves (only while the star waits)
+  world.wantHands = false;
   for (const p of world.people) p.waving = now < (p.waveUntil || 0);
   face.update(video, world.people, now, (p, user, d) => {          // set: a face was matched to a user (after voting)
     const h = tracker.holder(user);

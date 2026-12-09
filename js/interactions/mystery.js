@@ -22,6 +22,7 @@ register({
   update(w, s) {
     const t = w.t - s.t0, ps = present(w);
     if (s.phase === 'idle') {
+      w.wantHands = true;                                                                                         // the hand model only runs while the star is waiting for a wave (saves CPU)
       const a = anchor(ps); if (a) { const k = 1 - Math.exp(-6 * w.dt); s.at.x += (a.x - s.at.x) * k; s.at.y += (a.y - s.at.y) * k; s.goneAt = 0; } else s.goneAt ||= w.t;   // follows whoever is still here
       if (t > M.armMs && ps.some(p => p.waving)) { s.phase = 'shake'; s.t0 = w.t; }                              // one wave from one user is enough
       else if ((s.goneAt && w.t - s.goneAt > 2500) || t > M.timeoutMs) { s.phase = 'leave'; s.t0 = w.t; }      // nobody left, or nobody waved for too long

@@ -69,6 +69,7 @@
       enrolCount: 14,
       // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
       intervalMs: 150,
+      unknownMaxMs: 1500,
       // how often one person's face is checked
       recheckMs: 4e3,
       // re-verify an already-recognised person this often
@@ -133,13 +134,13 @@
       confetti: { frames: files("confetti", 48), fps: 30 },
       img: "assets/accessory/goggles.png"
     },
-    hands: { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.16, minSwings: 3, windowMs: 3e3 },
+    hands: { enabled: true, numHands: 4, intervalMs: 60, minAmp: 0.16, minSwings: 3, windowMs: 3e3 },
     // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
     wave: { windowMs: 2e3, minSwings: 3, minAmp: 0.12, holdMs: 700, holdUpMs: 900 },
     // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
     // ---- camera / tracking ----
     tracking: {
-      maxPeople: 4,
+      maxPeople: 3,
       faceThreshold: 0.35,
       matchDist: 260,
       dropMs: 1200,
@@ -188,8 +189,18 @@
     await Promise.all([...srcs].map((s) => new Promise((r) => {
       const i = new Image();
       i.onload = () => {
-        out[s] = i;
-        r();
+        if (!window.createImageBitmap) {
+          out[s] = i;
+          r();
+          return;
+        }
+        createImageBitmap(i).then((b) => {
+          out[s] = b;
+          r();
+        }, () => {
+          out[s] = i;
+          r();
+        });
       };
       i.onerror = () => {
         console.warn("missing asset", s);
@@ -739,6 +750,7 @@
   var busy = false;
   var enrolBusy = false;
   var lastRun = 0;
+  var lastDur = 0;
   var canvas2 = null;
   var lastSide = 320;
   var getAll = () => [];
@@ -880,17 +892,19 @@
     }
   }
   async function update2(video2, people, now, set, clear) {
-    if (state.status !== "ready" || busy || enrolBusy || now - lastRun < F.intervalMs) return;
-    const cand = people.filter((p2) => p2.head && p2.head.vis > 0.5 && p2.head.s > 0.03 && (!p2.user ? now - (p2.faceTried || 0) > F.intervalMs : now - (p2.faceTried || 0) > F.recheckMs / 3));
+    if (state.status !== "ready" || busy || enrolBusy || now - lastRun < Math.max(F.intervalMs, lastDur * 4)) return;
+    const cand = people.filter((p2) => p2.head && p2.head.vis > 0.5 && p2.head.s > 0.03 && (!p2.user ? now - (p2.faceTried || 0) > (p2.faceGap || F.intervalMs) : now - (p2.faceTried || 0) > F.recheckMs / 2));
     if (!cand.length) return;
     cand.sort((a, b) => !!a.user - !!b.user || (a.faceTried || 0) - (b.faceTried || 0));
     const p = cand[0];
     busy = true;
     lastRun = now;
     p.faceTried = now;
+    const t0 = performance.now();
     try {
       const d2 = describe(crop(video2, p.head));
       p.faceSeen = !!d2;
+      p.faceGap = d2 ? F.intervalMs : Math.min(F.unknownMaxMs, (p.faceGap || F.intervalMs) * 1.4);
       if (d2) {
         const m = match(d2), v = p.votes ||= [];
         p.lastDist = m ? m.s : null;
@@ -915,6 +929,8 @@
     } catch (e) {
       console.warn("face check failed", e);
     }
+    lastDur = performance.now() - t0;
+    state.ms = Math.round(lastDur);
     busy = false;
   }
   function bodyUpdate(video2, people, now, set, clear, holder) {
@@ -1219,6 +1235,7 @@
     update(w, s) {
       const t = w.t - s.t0, ps = present(w);
       if (s.phase === "idle") {
+        w.wantHands = true;
         const a = anchor(ps);
         if (a) {
           const k = 1 - Math.exp(-6 * w.dt);
@@ -1449,7 +1466,8 @@
       segTried = true;
       initBackup();
     }
-    update3(video, world.people, now);
+    if (world.wantHands || CONFIG.debug) update3(video, world.people, now);
+    world.wantHands = false;
     for (const p of world.people) p.waving = now < (p.waveUntil || 0);
     update2(video, world.people, now, (p, user, d2) => {
       const h = tracker.holder(user);

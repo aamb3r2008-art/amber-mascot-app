@@ -44,7 +44,7 @@ const DEFAULTS = {
     minFacePx: 36,              // ignore faces smaller than this many camera pixels wide (lower = recognised earlier, further away)
     yaw: [-1.0, 2.0],          // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
     enrolCount: 14,             // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
-    intervalMs: 150,            // how often one person's face is checked
+    intervalMs: 150, unknownMaxMs: 1500,            // how often one person's face is checked
     recheckMs: 4000,            // re-verify an already-recognised person this often
     fallback: 'order',          // if face recognition cannot load: 'order' = first person gets user 1, next gets user 2; 'none' = no mascots
   },
@@ -68,11 +68,11 @@ const DEFAULTS = {
              shake:    { frames: files('star/shake', 36), fps: 30 },
              confetti: { frames: files('confetti', 48),   fps: 30 },
              img: 'assets/accessory/goggles.png' },
-  hands:   { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.16, minSwings: 3, windowMs: 3000 },   // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
+  hands:   { enabled: true, numHands: 4, intervalMs: 60, minAmp: 0.16, minSwings: 3, windowMs: 3000 },   // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
   wave:    { windowMs: 2000, minSwings: 3, minAmp: 0.12, holdMs: 700, holdUpMs: 900 },   // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
   // ---- camera / tracking ----
   tracking: {
-    maxPeople: 4, faceThreshold: 0.35, matchDist: 260, dropMs: 1200, smooth: 0.35, version: '0.10.14',
+    maxPeople: 3, faceThreshold: 0.35, matchDist: 260, dropMs: 1200, smooth: 0.35, version: '0.10.14',
     wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
     pose: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
     gesture: 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',
