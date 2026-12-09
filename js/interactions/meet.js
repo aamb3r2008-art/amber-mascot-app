@@ -1,14 +1,24 @@
 import { CONFIG as C } from '../config.js';
 import { register } from '../engine.js';
 // Two people close together -> their companions run to the middle, face each other, play a clip, then unlock a mystery accessory.
+let armed = true, seenAt = 0, goneAt = 0;                                                   // 'bothUsers' bookkeeping
 register({
   id: 'meet', cooldownMs: C.meet.cooldownMs,
   canStart(w) {
+    if (C.meet.bothUsers) {                                                     // both registered users in frame -> go (once per visit)
+      const a = w.people.find(p => p.user === C.users[0] && p.mascot), b = w.people.find(p => p.user === C.users[1] && p.mascot);
+      if (!a || !b) { goneAt = goneAt || w.t; seenAt = 0; if (w.t - goneAt > 2500) armed = true; return; }   // someone left for 2.5 s+: arm again for their next visit
+      goneAt = 0;
+      if (!seenAt) seenAt = w.t;
+      if (armed && !a.mascot.busy && !b.mascot.busy && w.t - seenAt > C.meet.settleMs) return [a, b];
+      return;
+    }
     const ps = w.people.filter(p => p.mascot && !p.mascot.busy && w.t - p.born > 1500);
     for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++)
       if (Math.abs(ps[i].x - ps[j].x) < C.meet.trigger) return [ps[i], ps[j]];
   },
   start(w, [a, b]) {
+    armed = false;
     const [L, R] = a.x < b.x ? [a, b] : [b, a], mid = (L.mascot.x + R.mascot.x) / 2, y = (L.mascot.y + R.mascot.y) / 2, g = C.meet.gap / 2;
     L.mascot.goTo(mid - g, y); R.mascot.goTo(mid + g, y);
     return { L, R, phase: 'run' };

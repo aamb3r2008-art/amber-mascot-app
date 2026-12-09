@@ -1,6 +1,8 @@
 // ===== Everything you will usually edit lives here =====
 const seq = (dir, n) => Array.from({ length: n }, (_, i) => `assets/mascot/${dir}/${String(i).padStart(2, '0')}.png`);
 
+const pick = (dir, idx) => idx.map(i => `assets/mascot/${dir}/${String(i).padStart(2, '0')}.png`);   // choose frames in any order
+
 const DEFAULTS = {
   stage: { w: 1440, h: 960, bg: 'assets/bg.png' },          // 3:2
   facing: 'right',                                          // direction the sprite frames face
@@ -14,8 +16,10 @@ const DEFAULTS = {
   },
   // ---- who is who: each recognised user gets their own mascot (frames from assets/mascot/<folder>) ----
   mascots: {
-    cat:   { idle: { frames: [seq('walk', 8)[0]],  fps: 1,  loop: true }, walk: { frames: seq('walk', 8),  fps: 10, loop: true } },
-    robot: { idle: { frames: [seq('robot', 7)[0]], fps: 1,  loop: true }, walk: { frames: seq('robot', 7), fps: 10, loop: true } },
+    cat:   { idle: { frames: [seq('walk', 8)[0]],  fps: 1,  loop: true }, walk: { frames: seq('walk', 8),  fps: 10, loop: true },
+             wave: { frames: pick('cat_wave', [0, 1, 2, 1, 0, 1]),   fps: 7.5, loop: true, noFlip: true } },   // wave frames face the camera, so they are never mirrored
+    robot: { idle: { frames: [seq('robot', 7)[0]], fps: 1,  loop: true }, walk: { frames: seq('robot', 7), fps: 10, loop: true },
+             wave: { frames: pick('robot_wave', [0, 1, 2, 3, 2, 1]), fps: 7.5, loop: true, noFlip: true } },
   },
   users: [                                                  // only these people get a mascot. 'scale' sizes a mascot up or down.
     { id: 'user1', name: 'User 1', mascot: 'cat',   color: '#f472b6', scale: 1.0 },
@@ -50,7 +54,9 @@ const DEFAULTS = {
   mascot: { heightRatio: 0.58, maxHeight: 0.45, followOffset: 0.45, side: 'ahead',     // side: 'ahead' = the side the person faces, 'behind' = the other side
     lerp: 6, walkSpeed: 30, runSpeed: 520, floorMinY: 0.50, floorMaxY: 1.0 },   // heightRatio = mascot height / person height
   // ---- interactions (see js/interactions/) ----
-  meet:    { trigger: 380, gap: 170, clip: 'highfive', clipMs: 1600, cooldownMs: 6000 },
+  // bothUsers: true = as soon as BOTH registered users are in frame (any distance) their mascots run to the middle and wave.
+  //   It plays once per visit: it re-arms when either user leaves the frame. false = old behaviour (any two people closer than 'trigger' px).
+  meet:    { bothUsers: true, trigger: 380, gap: 240, clip: 'wave', clipMs: 2700, cooldownMs: 0, settleMs: 800 },
   mystery: { img: 'assets/accessory/mystery.png', hoverY: 110, showMs: 4000, timeoutMs: 30000 },
   wave:    { windowMs: 1400, minSwings: 3, minAmp: 0.35 },   // amplitude in shoulder-widths
   // ---- camera / tracking ----

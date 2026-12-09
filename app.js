@@ -1,6 +1,7 @@
 (() => {
   // js/config.js
   var seq = (dir, n) => Array.from({ length: n }, (_, i) => `assets/mascot/${dir}/${String(i).padStart(2, "0")}.png`);
+  var pick = (dir, idx) => idx.map((i) => `assets/mascot/${dir}/${String(i).padStart(2, "0")}.png`);
   var DEFAULTS = {
     stage: { w: 1440, h: 960, bg: "assets/bg.png" },
     // 3:2
@@ -16,8 +17,17 @@
     },
     // ---- who is who: each recognised user gets their own mascot (frames from assets/mascot/<folder>) ----
     mascots: {
-      cat: { idle: { frames: [seq("walk", 8)[0]], fps: 1, loop: true }, walk: { frames: seq("walk", 8), fps: 10, loop: true } },
-      robot: { idle: { frames: [seq("robot", 7)[0]], fps: 1, loop: true }, walk: { frames: seq("robot", 7), fps: 10, loop: true } }
+      cat: {
+        idle: { frames: [seq("walk", 8)[0]], fps: 1, loop: true },
+        walk: { frames: seq("walk", 8), fps: 10, loop: true },
+        wave: { frames: pick("cat_wave", [0, 1, 2, 1, 0, 1]), fps: 7.5, loop: true, noFlip: true }
+      },
+      // wave frames face the camera, so they are never mirrored
+      robot: {
+        idle: { frames: [seq("robot", 7)[0]], fps: 1, loop: true },
+        walk: { frames: seq("robot", 7), fps: 10, loop: true },
+        wave: { frames: pick("robot_wave", [0, 1, 2, 3, 2, 1]), fps: 7.5, loop: true, noFlip: true }
+      }
     },
     users: [
       // only these people get a mascot. 'scale' sizes a mascot up or down.
@@ -88,7 +98,9 @@
     },
     // heightRatio = mascot height / person height
     // ---- interactions (see js/interactions/) ----
-    meet: { trigger: 380, gap: 170, clip: "highfive", clipMs: 1600, cooldownMs: 6e3 },
+    // bothUsers: true = as soon as BOTH registered users are in frame (any distance) their mascots run to the middle and wave.
+    //   It plays once per visit: it re-arms when either user leaves the frame. false = old behaviour (any two people closer than 'trigger' px).
+    meet: { bothUsers: true, trigger: 380, gap: 240, clip: "wave", clipMs: 2700, cooldownMs: 0, settleMs: 800 },
     mystery: { img: "assets/accessory/mystery.png", hoverY: 110, showMs: 4e3, timeoutMs: 3e4 },
     wave: { windowMs: 1400, minSwings: 3, minAmp: 0.35 },
     // amplitude in shoulder-widths
@@ -245,7 +257,7 @@
       ctx2.stroke();
       ctx2.save();
       ctx2.translate(this.x, this.y);
-      ctx2.scale(this.dir * (CONFIG.facing === "right" ? 1 : -1), 1);
+      ctx2.scale(a.noFlip ? 1 : this.dir * (CONFIG.facing === "right" ? 1 : -1), 1);
       ctx2.drawImage(im, -w / 2, -h, w, h);
       ctx2.restore();
     }
@@ -855,18 +867,18 @@
       }
       if (p.user && !p.viaBody) continue;
       const r = rank(h), a = r[0], b = r[1], v = p.bvotes ||= [];
-      const pick = a && a.s >= B.minSimilarity && (!b || a.s - b.s >= B.margin) ? CONFIG.users.find((u) => u.id === a.id) : null;
+      const pick2 = a && a.s >= B.minSimilarity && (!b || a.s - b.s >= B.margin) ? CONFIG.users.find((u) => u.id === a.id) : null;
       p.brank = r.map((x) => x.id + " " + x.s.toFixed(2)).join("  ");
-      v.push(pick ? pick.id : null);
+      v.push(pick2 ? pick2.id : null);
       if (v.length > 4) v.shift();
       if (p.user && p.viaBody) {
-        if (pick === p.user) p.confirmedAt = now;
+        if (pick2 === p.user) p.confirmedAt = now;
         else if (v.length >= 3 && v.slice(-3).every((x) => x !== p.user.id)) {
           clear(p);
           p.bvotes = [];
         }
-      } else if (pick && v.filter((x) => x === pick.id).length >= B.votes && !holder(pick)) {
-        set(p, pick, a.s);
+      } else if (pick2 && v.filter((x) => x === pick2.id).length >= B.votes && !holder(pick2)) {
+        set(p, pick2, a.s);
         p.bvotes = [];
       }
     }
@@ -940,15 +952,32 @@
   var draw2 = (ctx2, w, imgs2) => active2.forEach((a) => a.d.draw?.(ctx2, w, a.s, imgs2));
 
   // js/interactions/meet.js
+  var armed = true;
+  var seenAt = 0;
+  var goneAt = 0;
   register({
     id: "meet",
     cooldownMs: CONFIG.meet.cooldownMs,
     canStart(w) {
+      if (CONFIG.meet.bothUsers) {
+        const a = w.people.find((p) => p.user === CONFIG.users[0] && p.mascot), b = w.people.find((p) => p.user === CONFIG.users[1] && p.mascot);
+        if (!a || !b) {
+          goneAt = goneAt || w.t;
+          seenAt = 0;
+          if (w.t - goneAt > 2500) armed = true;
+          return;
+        }
+        goneAt = 0;
+        if (!seenAt) seenAt = w.t;
+        if (armed && !a.mascot.busy && !b.mascot.busy && w.t - seenAt > CONFIG.meet.settleMs) return [a, b];
+        return;
+      }
       const ps = w.people.filter((p) => p.mascot && !p.mascot.busy && w.t - p.born > 1500);
       for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++)
         if (Math.abs(ps[i].x - ps[j].x) < CONFIG.meet.trigger) return [ps[i], ps[j]];
     },
     start(w, [a, b]) {
+      armed = false;
       const [L, R] = a.x < b.x ? [a, b] : [b, a], mid = (L.mascot.x + R.mascot.x) / 2, y = (L.mascot.y + R.mascot.y) / 2, g = CONFIG.meet.gap / 2;
       L.mascot.goTo(mid - g, y);
       R.mascot.goTo(mid + g, y);
