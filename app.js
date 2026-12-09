@@ -86,7 +86,7 @@
       // colour overlap 0..1; best user must lead the other by margin; 3 of the last 4 checks agree
     },
     mascot: {
-      fixed: { enabled: true, height: 0.78, y: 0.97 },
+      fixed: { enabled: true, height: 0.6, y: 0.97 },
       // ALWAYS the same size and floor line for every mascot (fractions of the stage height); only x follows the person. enabled:false = size/depth follow each person
       heightRatio: 0.58,
       maxHeight: 0.45,
@@ -106,7 +106,7 @@
     meet: {
       bothUsers: true,
       trigger: 380,
-      gap: 520,
+      gap: 400,
       clip: "wave",
       cooldownMs: 0,
       settleMs: 800,
@@ -122,17 +122,17 @@
       afterMs: 3e3,
       shakeMs: 1800,
       showMs: 5e3,
-      starSize: 230,
-      burstSize: 680,
-      accessorySize: 340,
+      starSize: 210,
+      burstSize: 620,
+      accessorySize: 320,
       armMs: 600,
       idle: { frames: files("star/idle", 48), fps: 24 },
       shake: { frames: files("star/shake", 36), fps: 30 },
       confetti: { frames: files("confetti", 48), fps: 30 },
       img: "assets/accessory/goggles.png"
     },
-    wave: { windowMs: 1400, minSwings: 3, minAmp: 0.35 },
-    // amplitude in shoulder-widths
+    wave: { windowMs: 2e3, minSwings: 3, minAmp: 0.14, holdMs: 700 },
+    // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
     // ---- camera / tracking ----
     tracking: {
       maxPeople: 4,
@@ -306,28 +306,37 @@
 
   // js/gestures.js
   function detectWave(person, m, t) {
-    const buf = person.waveBuf ||= [], { windowMs, minSwings, minAmp } = CONFIG.wave;
-    const w = m.wrists.filter((p) => p.y < m.shoulderY).sort((a, b) => a.y - b.y)[0];
-    if (!w) {
-      buf.length = 0;
-      return false;
-    }
-    buf.push({ t, x: (w.x - m.cx) / m.sw });
-    while (buf.length && t - buf[0].t > windowMs) buf.shift();
-    let dir = 0, ext = buf[0].x, swings = 0;
-    for (const b of buf) {
-      const d = b.x - ext;
-      if (dir <= 0 && d > minAmp) {
-        dir = 1;
-        swings++;
-        ext = b.x;
-      } else if (dir >= 0 && d < -minAmp) {
-        dir = -1;
-        swings++;
-        ext = b.x;
-      } else if (dir > 0 && b.x > ext || dir < 0 && b.x < ext) ext = b.x;
-    }
-    return swings >= minSwings;
+    const bufs = person.waveBuf ||= [[], []], { windowMs, minSwings, minAmp } = CONFIG.wave;
+    const scale = Math.max(m.sw, 0.45 * (m.torsoLen || 0), 1);
+    let any = false;
+    person.waveInfo = [];
+    (m.arms || []).forEach((a, i) => {
+      const buf = bufs[i], w = a.w, e = a.e, wv = (w.vis ?? 1) > 0.3, ev = (e.vis ?? 1) > 0.3;
+      const raised = wv && (w.y < m.shoulderY + 0.3 * scale || ev && w.y < e.y - 0.15 * scale);
+      if (!raised) {
+        buf.length = 0;
+        person.waveInfo[i] = "down";
+        return;
+      }
+      buf.push({ t, x: (w.x - (ev ? e.x : m.cx)) / scale });
+      while (buf.length && t - buf[0].t > windowMs) buf.shift();
+      let dir = 0, ext = buf[0].x, swings = 0;
+      for (const b of buf) {
+        const d = b.x - ext;
+        if (dir <= 0 && d > minAmp) {
+          dir = 1;
+          swings++;
+          ext = b.x;
+        } else if (dir >= 0 && d < -minAmp) {
+          dir = -1;
+          swings++;
+          ext = b.x;
+        } else if (dir > 0 && b.x > ext || dir < 0 && b.x < ext) ext = b.x;
+      }
+      person.waveInfo[i] = `up ${swings}/${minSwings}`;
+      if (swings >= minSwings) any = true;
+    });
+    return any;
   }
 
   // js/tracker.js
@@ -351,7 +360,9 @@
       pts: P,
       shoulderY: shY,
       sw: Math.abs(P[11].x - P[12].x) || 1,
+      torsoLen: torso,
       wrists: [P[15], P[16]].filter((p) => p.vis > 0.4),
+      arms: [{ w: P[15], e: P[13] }, { w: P[16], e: P[14] }],
       torso: [11, 12, 23, 24].every((i) => (pose[i].visibility ?? 1) > 0.5) ? (() => {
         const xs = [pose[11].x, pose[12].x], x0 = Math.min(...xs), x1 = Math.max(...xs), sy = (pose[11].y + pose[12].y) / 2, hy = (pose[23].y + pose[24].y) / 2, tl = hy - sy, w = Math.max(x1 - x0, 0.02), cx = (x0 + x1) / 2;
         return tl > 0.05 ? { x1: cx - w * 0.3, x2: cx + w * 0.3, y1: sy + tl * 0.2, y2: hy - tl * 0.1 } : null;
@@ -407,7 +418,8 @@
       this.det = m.idx;
       if (!this.born) this.born = t;
       this.lastSeen = t;
-      this.waving = detectWave(this, m, t) || typeof window !== "undefined" && !!window.__forceWave;
+      if (detectWave(this, m, t) || typeof window !== "undefined" && window.__forceWave) this.waveUntil = t + CONFIG.wave.holdMs;
+      this.waving = t < (this.waveUntil || 0);
     }
   };
   var PeopleTracker = class {
@@ -1330,7 +1342,7 @@
         ctx.lineWidth = 3;
         ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
         ctx.fillStyle = "#fff";
-        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " sim=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}]${p.user && p.viaBody ? " (by clothes)" : ""}${p.brank ? " clothes: " + p.brank : ""} ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
+        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " sim=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}]${p.user && p.viaBody ? " (by clothes)" : ""}${p.brank ? " clothes: " + p.brank : ""} ${p.moving ? "walking" : "idle"}${p.waveInfo ? " arms:" + p.waveInfo.join("|") : ""}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
       });
     }
     requestAnimationFrame(frame2);
