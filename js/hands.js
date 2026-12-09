@@ -41,15 +41,15 @@ export function update(video, people, now) {
     let owner = null, best = 1e9;                                   // nearest person sideways
     for (const p of people) { const dx = Math.abs(c.x - p.x); if (dx < best) { best = dx; owner = p; } }
     if (!owner || !owner.pts) return;
-    const shY = (owner.pts[11].y + owner.pts[12].y) / 2, tl = Math.max(owner.pts[23].y - owner.pts[11].y, 1);
+    const shY = (owner.pts[11].y + owner.pts[12].y) / 2, sw = Math.abs(owner.pts[11].x - owner.pts[12].x), tl = Math.max(owner.pts[23].y - owner.pts[11].y, sw * 1.3, 1);   // torso length; when the hips are out of view fall back on shoulder width
     const open = (cat && cat.categoryName === 'Open_Palm' && cat.score > 0.3) || fingersUp(L) >= 2, raised = L[0].y < shY + 0.8 * tl;
     owner.handInfo.push(!raised ? 'low' : open ? 'open' : 'closed');
-    if (open && raised && (!owner.handCand || L[0].y < owner.handCand.y)) owner.handCand = { y: L[0].y, x: c.x / span };   // the highest open hand is the one that may be waving
+    if (raised && !(cat && cat.categoryName === 'Closed_Fist' && cat.score > 0.8) && (!owner.handCand || L[0].y < owner.handCand.y)) owner.handCand = { y: L[0].y, x: c.x / span };   // the highest open hand is the one that may be waving
   });
   for (const p of people) {
     const buf = p.hb ||= [];
-    if (!p.handCand) { buf.length = 0; continue; }
-    buf.push({ t: now, x: p.handCand.x }); while (buf.length && now - buf[0].t > H.windowMs) buf.shift();
+    if (!p.handCand) { if (now - (p.handLast || 0) > 500) buf.length = 0; continue; }       // a few missed frames must not erase a wave in progress
+    p.handLast = now; buf.push({ t: now, x: p.handCand.x }); while (buf.length && now - buf[0].t > H.windowMs) buf.shift();
     const n = swings(buf, H.minAmp); p.handInfo.push(`${n}/${H.minSwings}`); p.handSwings = n;
     if (n >= H.minSwings) p.waveUntil = now + C.wave.holdMs;
   }

@@ -134,7 +134,7 @@
       confetti: { frames: files("confetti", 48), fps: 30 },
       img: "assets/accessory/goggles.png"
     },
-    hands: { enabled: true, numHands: 4, intervalMs: 60, minAmp: 0.16, minSwings: 3, windowMs: 3e3 },
+    hands: { enabled: true, numHands: 4, intervalMs: 60, minAmp: 0.12, minSwings: 3, windowMs: 3e3 },
     // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
     wave: { windowMs: 2e3, minSwings: 3, minAmp: 0.12, holdMs: 700, holdUpMs: 900 },
     // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
@@ -1110,17 +1110,18 @@
         }
       }
       if (!owner || !owner.pts) return;
-      const shY = (owner.pts[11].y + owner.pts[12].y) / 2, tl = Math.max(owner.pts[23].y - owner.pts[11].y, 1);
+      const shY = (owner.pts[11].y + owner.pts[12].y) / 2, sw = Math.abs(owner.pts[11].x - owner.pts[12].x), tl = Math.max(owner.pts[23].y - owner.pts[11].y, sw * 1.3, 1);
       const open = cat && cat.categoryName === "Open_Palm" && cat.score > 0.3 || fingersUp(L) >= 2, raised = L[0].y < shY + 0.8 * tl;
       owner.handInfo.push(!raised ? "low" : open ? "open" : "closed");
-      if (open && raised && (!owner.handCand || L[0].y < owner.handCand.y)) owner.handCand = { y: L[0].y, x: c.x / span };
+      if (raised && !(cat && cat.categoryName === "Closed_Fist" && cat.score > 0.8) && (!owner.handCand || L[0].y < owner.handCand.y)) owner.handCand = { y: L[0].y, x: c.x / span };
     });
     for (const p of people) {
       const buf = p.hb ||= [];
       if (!p.handCand) {
-        buf.length = 0;
+        if (now - (p.handLast || 0) > 500) buf.length = 0;
         continue;
       }
+      p.handLast = now;
       buf.push({ t: now, x: p.handCand.x });
       while (buf.length && now - buf[0].t > H4.windowMs) buf.shift();
       const n = swings(buf, H4.minAmp);
