@@ -13,17 +13,17 @@ let debug = C.debug, landmarker = null, lastVT = -1, last = 0, imgs = {}, starte
 let lib = null, fileset = null, seg = null, segTried = false, segActive = false;     // seg = backup person-cutout model
 let enrolling = false, toast = '', toastAt = 0;
 const say = t => { toast = t; toastAt = performance.now(); };
-addEventListener('keydown', async e => {
+addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'g') debug = !debug;
-  else if (k === 'e') { enrolling = !enrolling; say(enrolling ? 'Enrol: stand in view alone, press 1 or 2 to save your face as that user' : 'Enrol off'); }
-  else if (enrolling && /^[1-9]$/.test(k) && C.users[+k - 1]) {      // adds a face sample from the live camera to that user (this browser only)
-    const p = [...tracker.people].sort((a, b) => b.height - a.height)[0], u = C.users[+k - 1];
-    say(await face.enrol(video, p, u.id) ? `Saved a face sample for ${u.name}` : 'No face found. Face the camera and try again');
-  }
+  else if (k === 'e') { enrolling = !enrolling; say(enrolling ? 'Enrol: stand in view ALONE, then press 1 or 2 for that user' : 'Enrol off'); }
+  else if (enrolling && /^[1-9]$/.test(k) && C.users[+k - 1]) { enrolling = false; face.guidedEnrol(video, () => [...tracker.people].sort((a, b) => b.height - a.height)[0], C.users[+k - 1], say); }
+  else if (k === 'c' && e.shiftKey) { face.clearEnrol(); say('Camera face samples cleared'); }
+  else if (k === 'x') { const u = URL.createObjectURL(new Blob([face.exportEnrol()], { type: 'application/json' })); Object.assign(document.createElement('a'), { href: u, download: 'faces-camera.json' }).click(); }
 });
 window.__appReady = true;                         // lets index.html detect a failed script load
 const tracker = new PeopleTracker(), world = { t: 0, dt: 0, people: [], mystery: null };
+face.bindPeople(() => tracker.people);
 
 async function step(label, fn) {                  // shows progress and names the step that failed
   msg.textContent = label + '…';
@@ -74,12 +74,11 @@ function frame(now) {
   }
   Object.assign(world, { t: now, dt, people: tracker.people });
   if (C.cutout.enabled && !segTried && startedAt && world.people.length && cutout.failing() && now - startedAt > 2500) { segTried = true; initBackup(); }
-  face.update(video, world.people, now, (p, user, d) => {          // a face was matched to a user
+  face.update(video, world.people, now, (p, user, d) => {          // set: a face was matched to a user (after voting)
     const h = tracker.holder(user);
     if (h && h !== p && now - h.lastSeen < 500) return;           // that user's mascot is already following someone else
-    if (p.user && p.user !== user && d > 0.4) return;             // do not switch identity on a weak match
     p.setUser(user, d);
-  });
+  }, p => p.clearUser());                                          // clear: this person turned out not to be that user
   if (face.state.status === 'failed' && C.face.fallback === 'order')   // no face recognition available: hand out users in order of arrival
     for (const p of world.people) if (!p.user) { const u = C.users.find(u => !tracker.holder(u)); if (u) p.setUser(u, 0); }
   const owners = world.people.filter(p => p.mascot);                // only recognised people get a mascot

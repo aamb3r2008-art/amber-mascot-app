@@ -12,5 +12,6 @@ Press G for debug boxes. Stand far enough back that your whole body, feet includ
 ## Who gets which mascot (face recognition)
 - `js/config.js` -> `users` lists the recognised people and the mascot each one owns (`mascots`). Only these people get a mascot.
 - `assets/faces/faces.json` holds face descriptors (numbers, no photos). Add more entries per user to improve matching from other angles.
-- Press **E**, then **1** or **2**, while one person stands facing the camera: saves a face sample from the live camera for that user (this browser only). Best way to improve accuracy.
+- **Calibrate with the real camera (recommended):** stand in view ALONE, press **E**, then **1** (or **2**). Follow the on-screen prompts (look at the camera, turn a little left/right). It saves 14 face samples for that user in this browser. Do this once per user, on the machine that runs the app. **Shift+C** clears the samples, **X** downloads them as a file.
+- Matching is strict on purpose: a person must match the same user several times in a row, be clearly closer to that user than the other, and be close enough to count (strangers get no mascot).
 - Face recognition needs the hosted (https) page or localhost. Opened as a plain file it falls back to giving mascots out in order of arrival.

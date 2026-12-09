@@ -23,9 +23,14 @@ const DEFAULTS = {
   ],
   face: {
     enabled: true, descriptors: 'assets/faces/faces.json', models: 'assets/models', lib: 'assets/vendor/face-api.js',
-    threshold: 0.50,    // max face distance to count as a match (lower = stricter)
-    margin: 0.04,       // best match must beat the other user by this much
-    intervalMs: 280,    // how often one person's face is checked
+    threshold: 0.42,        // max face distance to count as a match once a user has camera samples (lower = stricter)
+    thresholdPhoto: 0.36,   // stricter limit while a user only has the saved photo (photo vs webcam differ a lot)
+    photoPenalty: 0.06,     // photo samples count as slightly farther than camera samples
+    margin: 0.07,           // best match must beat the other user by this much, otherwise nobody is chosen
+    votes: 3,               // a person must match the same user in this many of their last 4 checks (or one very close match)
+    instant: 0.28,          // distance under this = confident at once (needs camera samples)
+    enrolCount: 14,         // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
+    intervalMs: 150,    // how often one person's face is checked
     recheckMs: 4000,    // re-verify an already-recognised person this often
     fallback: 'order',  // if face recognition cannot load: 'order' = first person gets user 1, next gets user 2; 'none' = no mascots
   },

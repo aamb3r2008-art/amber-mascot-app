@@ -33,11 +33,21 @@
       descriptors: "assets/faces/faces.json",
       models: "assets/models",
       lib: "assets/vendor/face-api.js",
-      threshold: 0.5,
-      // max face distance to count as a match (lower = stricter)
-      margin: 0.04,
-      // best match must beat the other user by this much
-      intervalMs: 280,
+      threshold: 0.42,
+      // max face distance to count as a match once a user has camera samples (lower = stricter)
+      thresholdPhoto: 0.36,
+      // stricter limit while a user only has the saved photo (photo vs webcam differ a lot)
+      photoPenalty: 0.06,
+      // photo samples count as slightly farther than camera samples
+      margin: 0.07,
+      // best match must beat the other user by this much, otherwise nobody is chosen
+      votes: 3,
+      // a person must match the same user in this many of their last 4 checks (or one very close match)
+      instant: 0.28,
+      // distance under this = confident at once (needs camera samples)
+      enrolCount: 14,
+      // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
+      intervalMs: 150,
       // how often one person's face is checked
       recheckMs: 4e3,
       // re-verify an already-recognised person this often
@@ -275,6 +285,11 @@
     };
   }
   var Person = class {
+    clearUser() {
+      this.user = null;
+      this.mascot = null;
+      this.votes = [];
+    }
     setUser(user, dist2) {
       if (this.user === user) {
         this.dist = dist2;
@@ -283,6 +298,7 @@
       this.user = user;
       this.color = user.color;
       this.dist = dist2;
+      this.votes = [];
       this.mascot = new Mascot(this, user);
     }
     constructor(id, color) {
@@ -347,13 +363,13 @@
       }
       for (const p of this.people) if (t - p.lastSeen >= CONFIG.tracking.dropMs && p.user) this.recent.push({ user: p.user, x: p.x, t });
       this.people = this.people.filter((p) => t - p.lastSeen < CONFIG.tracking.dropMs);
-      this.recent = this.recent.filter((r) => t - r.t < 4e3);
+      this.recent = this.recent.filter((r) => t - r.t < 2500);
     }
     holder(user) {
       return this.people.find((p) => p.user === user);
     }
     inherit(p, x, t) {
-      const r = this.recent.find((r2) => Math.abs(r2.x - x) < 360 && !this.holder(r2.user));
+      const r = this.recent.find((r2) => Math.abs(r2.x - x) < 260 && !this.holder(r2.user));
       if (r) {
         p.setUser(r.user, 0.5);
         this.recent = this.recent.filter((k) => k !== r);
@@ -559,8 +575,8 @@
       const fa = window.faceapi;
       await Promise.all([fa.nets.ssdMobilenetv1, fa.nets.faceLandmark68Net, fa.nets.faceRecognitionNet].map((n) => n.loadFromUri(F.models)));
       const saved = await (await fetch(F.descriptors)).json(), add = extra();
-      db = CONFIG.users.map((u) => ({ user: u, sets: [...saved.users[u.id] || [], ...add[u.id] || []].map((a) => Float32Array.from(a)) }));
-      if (!db.some((d) => d.sets.length)) throw new Error("no saved faces in " + F.descriptors);
+      db = CONFIG.users.map((u) => ({ user: u, photo: (saved.users[u.id] || []).map((a) => Float32Array.from(a)), cam: (add[u.id] || []).map((a) => Float32Array.from(a)) }));
+      if (!db.some((d) => d.photo.length || d.cam.length)) throw new Error("no saved faces in " + F.descriptors);
       state.status = "ready";
     } catch (e) {
       console.warn("face recognition unavailable", e);
@@ -576,9 +592,13 @@
     }
     return Math.sqrt(s);
   };
+  var hasCam = (e) => e.cam.length >= 3;
   function match(desc) {
-    const r = db.map((e) => ({ user: e.user, d: Math.min(...e.sets.map((s) => dist(s, desc)), 9) })).sort((a, b) => a.d - b.d);
-    if (!r.length || r[0].d > F.threshold) return null;
+    const r = db.map((e) => {
+      const dc = e.cam.length ? Math.min(...e.cam.map((s) => dist(s, desc))) : 9, dp = e.photo.length ? Math.min(...e.photo.map((s) => dist(s, desc))) + F.photoPenalty : 9;
+      return { user: e.user, d: Math.min(dc, dp), limit: hasCam(e) ? F.threshold : F.thresholdPhoto };
+    }).sort((a, b) => a.d - b.d);
+    if (!r.length || r[0].d > r[0].limit) return null;
     if (r[1] && r[1].d - r[0].d < F.margin) return null;
     return r[0];
   }
@@ -595,9 +615,9 @@
     const fa = window.faceapi, r = await fa.detectSingleFace(source, new fa.SsdMobilenetv1Options({ minConfidence: 0.3 })).withFaceLandmarks().withFaceDescriptor();
     return r ? r.descriptor : null;
   }
-  async function update2(video2, people, now, assign) {
-    if (state.status !== "ready" || busy || now - lastRun < F.intervalMs) return;
-    const cand = people.filter((p2) => p2.head && p2.head.vis > 0.5 && p2.head.s > 0.03 && (!p2.user ? now - (p2.faceTried || 0) > 400 : now - (p2.faceTried || 0) > F.recheckMs));
+  async function update2(video2, people, now, set, clear) {
+    if (state.status !== "ready" || busy || enrolBusy || now - lastRun < F.intervalMs) return;
+    const cand = people.filter((p2) => p2.head && p2.head.vis > 0.5 && p2.head.s > 0.03 && (!p2.user ? now - (p2.faceTried || 0) > 400 : now - (p2.faceTried || 0) > F.recheckMs / 3));
     if (!cand.length) return;
     cand.sort((a, b) => !!a.user - !!b.user || (a.faceTried || 0) - (b.faceTried || 0));
     const p = cand[0];
@@ -605,27 +625,72 @@
     lastRun = now;
     p.faceTried = now;
     try {
-      const d = await describe(crop(video2, p.head)), m = d && match(d);
+      const d = await describe(crop(video2, p.head));
       p.faceSeen = !!d;
-      p.lastDist = m ? m.d : null;
-      if (m) assign(p, m.user, m.d);
+      if (d) {
+        const m = match(d), v = p.votes || (p.votes = []);
+        p.lastDist = m ? m.d : null;
+        v.push({ u: m ? m.user : null, d: m ? m.d : null });
+        if (v.length > 6) v.shift();
+        if (m && p.user !== m.user) {
+          const same = v.slice(-4).filter((x) => x.u === m.user).length, entry = db.find((e) => e.user === m.user), sure = hasCam(entry) && m.d < F.instant;
+          if (same >= F.votes || sure) set(p, m.user, m.d);
+        }
+        if (p.user && v.length >= 3 && v.slice(-3).every((x) => x.u !== p.user)) {
+          clear(p);
+          p.votes = [];
+        }
+      }
     } catch (e) {
       console.warn("face check failed", e);
     }
     busy = false;
   }
-  async function enrol(video2, person, userId) {
-    if (state.status !== "ready" || !person || !person.head) return false;
-    const d = await describe(crop(video2, person.head));
-    if (!d) return false;
-    const e = extra();
-    (e[userId] || (e[userId] = [])).push(Array.from(d, (v) => +v.toFixed(4)));
+  var enrolBusy = false;
+  var PROMPTS = ["Look at the camera", "Look at the camera", "Turn a little LEFT", "Turn a little LEFT", "Look at the camera", "Turn a little RIGHT", "Turn a little RIGHT", "Look at the camera", "Chin up a little", "Chin down a little", "Look at the camera", "Smile", "Look at the camera", "Look at the camera"];
+  async function guidedEnrol(video2, getPerson, user, say2) {
+    if (state.status !== "ready") return say2("Face recognition is not ready yet");
+    if (enrolBusy) return;
+    enrolBusy = true;
+    const e = extra(), mine = e[user.id] = [];
+    let got = 0, miss = 0;
+    while (got < F.enrolCount && miss < 12) {
+      say2(`${user.name}: ${PROMPTS[got % PROMPTS.length]}  (${got}/${F.enrolCount})`);
+      await new Promise((r) => setTimeout(r, 550));
+      const p = getPerson();
+      const d = p && p.head && p.head.vis > 0.5 ? await describe(crop(video2, p.head)).catch(() => null) : null;
+      if (d) {
+        mine.push(Array.from(d, (v) => +v.toFixed(4)));
+        got++;
+      } else miss++;
+    }
     try {
       localStorage.setItem(KEY, JSON.stringify(e));
     } catch {
     }
-    db.find((x) => x.user.id === userId)?.sets.push(Float32Array.from(d));
-    return true;
+    const entry = db.find((x) => x.user.id === user.id);
+    if (entry) entry.cam = mine.map((a) => Float32Array.from(a));
+    for (const p of getAll()) {
+      p.votes = [];
+    }
+    enrolBusy = false;
+    say2(got >= 3 ? `Saved ${got} face samples for ${user.name}` : "Could not see a face. Stand alone, face the camera and try again");
+  }
+  var getAll = () => [];
+  var bindPeople = (f) => {
+    getAll = f;
+  };
+  function clearEnrol() {
+    try {
+      localStorage.removeItem(KEY);
+    } catch {
+    }
+    db.forEach((e) => {
+      e.cam = [];
+    });
+  }
+  function exportEnrol() {
+    return JSON.stringify({ users: extra() });
   }
 
   // js/engine.js
@@ -762,20 +827,27 @@
     toast = t;
     toastAt = performance.now();
   };
-  addEventListener("keydown", async (e) => {
+  addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
     if (k === "g") debug = !debug;
     else if (k === "e") {
       enrolling = !enrolling;
-      say(enrolling ? "Enrol: stand in view alone, press 1 or 2 to save your face as that user" : "Enrol off");
+      say(enrolling ? "Enrol: stand in view ALONE, then press 1 or 2 for that user" : "Enrol off");
     } else if (enrolling && /^[1-9]$/.test(k) && CONFIG.users[+k - 1]) {
-      const p = [...tracker.people].sort((a, b) => b.height - a.height)[0], u = CONFIG.users[+k - 1];
-      say(await enrol(video, p, u.id) ? `Saved a face sample for ${u.name}` : "No face found. Face the camera and try again");
+      enrolling = false;
+      guidedEnrol(video, () => [...tracker.people].sort((a, b) => b.height - a.height)[0], CONFIG.users[+k - 1], say);
+    } else if (k === "c" && e.shiftKey) {
+      clearEnrol();
+      say("Camera face samples cleared");
+    } else if (k === "x") {
+      const u = URL.createObjectURL(new Blob([exportEnrol()], { type: "application/json" }));
+      Object.assign(document.createElement("a"), { href: u, download: "faces-camera.json" }).click();
     }
   });
   window.__appReady = true;
   var tracker = new PeopleTracker();
   var world = { t: 0, dt: 0, people: [], mystery: null };
+  bindPeople(() => tracker.people);
   async function step(label, fn) {
     msg.textContent = label + "\u2026";
     try {
@@ -871,9 +943,8 @@
     update2(video, world.people, now, (p, user, d) => {
       const h = tracker.holder(user);
       if (h && h !== p && now - h.lastSeen < 500) return;
-      if (p.user && p.user !== user && d > 0.4) return;
       p.setUser(user, d);
-    });
+    }, (p) => p.clearUser());
     if (state.status === "failed" && CONFIG.face.fallback === "order") {
       for (const p of world.people) if (!p.user) {
         const u = CONFIG.users.find((u2) => !tracker.holder(u2));
