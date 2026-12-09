@@ -41,19 +41,19 @@
       // similarity is cosine similarity: 1.0 = identical, ~0 = different people. OpenCV's own cut-off is 0.363.
       minSimilarity: 0.5,
       // needed to count as a match once a user has camera samples
-      minSimilarityPhoto: 0.42,
+      minSimilarityPhoto: 0.4,
       // needed while a user only has the saved photo
-      photoPenalty: 0.05,
+      photoPenalty: 0.03,
       // photo samples count as slightly less similar than camera samples
-      margin: 0.15,
+      margin: 0.12,
       // best user must beat the other user by this much, otherwise nobody is chosen
       holdMs: 8e3,
       // a mascot disappears if the face has not matched its user for this long (face turned away, or a stranger). 0 = keep until the person is lost
-      votes: 3,
-      // a person must match the same user in this many of their last 4 checks (or one very strong match)
-      instant: 0.65,
-      // similarity above this = confident at once (needs camera samples)
-      minDetect: 0.75,
+      votes: 2,
+      // a person must match the same user in this many of their last 3 checks (or one strong match)
+      instant: 0.55,
+      // similarity above this = confident at once (strangers score about 0.1-0.2)
+      minDetect: 0.6,
       // YuNet face confidence needed
       minFacePx: 48,
       // ignore faces smaller than this many camera pixels wide
@@ -714,7 +714,7 @@
   }
   async function update2(video2, people, now, set, clear) {
     if (state.status !== "ready" || busy || enrolBusy || now - lastRun < F.intervalMs) return;
-    const cand = people.filter((p2) => p2.head && p2.head.vis > 0.5 && p2.head.s > 0.03 && (!p2.user ? now - (p2.faceTried || 0) > 400 : now - (p2.faceTried || 0) > F.recheckMs / 3));
+    const cand = people.filter((p2) => p2.head && p2.head.vis > 0.5 && p2.head.s > 0.03 && (!p2.user ? now - (p2.faceTried || 0) > F.intervalMs : now - (p2.faceTried || 0) > F.recheckMs / 3));
     if (!cand.length) return;
     cand.sort((a, b) => !!a.user - !!b.user || (a.faceTried || 0) - (b.faceTried || 0));
     const p = cand[0];
@@ -735,7 +735,7 @@
           p.dist = m.s;
         }
         if (m && p.user !== m.user) {
-          const same = v.slice(-4).filter((x) => x.u === m.user).length, entry = db.find((e) => e.user === m.user), sure = hasCam(entry) && m.s > F.instant;
+          const same = v.slice(-3).filter((x) => x.u === m.user).length, sure = m.s > F.instant;
           if (same >= F.votes || sure) set(p, m.user, m.s);
         }
         if (p.user && v.length >= 3 && v.slice(-3).every((x) => x.u !== p.user)) {

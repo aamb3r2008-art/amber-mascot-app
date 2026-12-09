@@ -29,13 +29,13 @@ const DEFAULTS = {
     descriptors: 'assets/faces/faces-sface.json',                    // saved faces (numbers only, no photos)
     // similarity is cosine similarity: 1.0 = identical, ~0 = different people. OpenCV's own cut-off is 0.363.
     minSimilarity: 0.50,        // needed to count as a match once a user has camera samples
-    minSimilarityPhoto: 0.42,   // needed while a user only has the saved photo
-    photoPenalty: 0.05,         // photo samples count as slightly less similar than camera samples
-    margin: 0.15,               // best user must beat the other user by this much, otherwise nobody is chosen
+    minSimilarityPhoto: 0.40,   // needed while a user only has the saved photo
+    photoPenalty: 0.03,         // photo samples count as slightly less similar than camera samples
+    margin: 0.12,               // best user must beat the other user by this much, otherwise nobody is chosen
     holdMs: 8000,               // a mascot disappears if the face has not matched its user for this long (face turned away, or a stranger). 0 = keep until the person is lost
-    votes: 3,                   // a person must match the same user in this many of their last 4 checks (or one very strong match)
-    instant: 0.65,              // similarity above this = confident at once (needs camera samples)
-    minDetect: 0.75,            // YuNet face confidence needed
+    votes: 2,                   // a person must match the same user in this many of their last 3 checks (or one strong match)
+    instant: 0.55,              // similarity above this = confident at once (strangers score about 0.1-0.2)
+    minDetect: 0.60,            // YuNet face confidence needed
     minFacePx: 48,              // ignore faces smaller than this many camera pixels wide
     yaw: [0.15, 0.90],          // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
     enrolCount: 14,             // samples taken per user by the guided camera enrolment (press E, then 1 or 2)

@@ -83,7 +83,7 @@ function describe(source) {                        // -> Float32Array(128) norma
 // Identity is decided by VOTING over several checks, so one odd frame cannot hand a mascot to the wrong person.
 export async function update(video, people, now, set, clear) {
   if (state.status !== 'ready' || busy || enrolBusy || now - lastRun < F.intervalMs) return;
-  const cand = people.filter(p => p.head && p.head.vis > 0.5 && p.head.s > 0.03 && (!p.user ? now - (p.faceTried || 0) > 400 : now - (p.faceTried || 0) > F.recheckMs / 3));
+  const cand = people.filter(p => p.head && p.head.vis > 0.5 && p.head.s > 0.03 && (!p.user ? now - (p.faceTried || 0) > F.intervalMs : now - (p.faceTried || 0) > F.recheckMs / 3));
   if (!cand.length) return;
   cand.sort((a, b) => (!!a.user - !!b.user) || (a.faceTried || 0) - (b.faceTried || 0));   // unrecognised first, then whoever was checked longest ago
   const p = cand[0]; busy = true; lastRun = now; p.faceTried = now;
@@ -94,7 +94,7 @@ export async function update(video, people, now, set, clear) {
       v.push({ u: m ? m.user : null, s: m ? m.s : null }); if (v.length > 6) v.shift();
       if (m && p.user === m.user) { p.confirmedAt = now; p.dist = m.s; }            // face matches the current owner: identity re-confirmed
       if (m && p.user !== m.user) {
-        const same = v.slice(-4).filter(x => x.u === m.user).length, entry = db.find(e => e.user === m.user), sure = hasCam(entry) && m.s > F.instant;
+        const same = v.slice(-3).filter(x => x.u === m.user).length, sure = m.s > F.instant;
         if (same >= F.votes || sure) set(p, m.user, m.s);
       }
       if (p.user && v.length >= 3 && v.slice(-3).every(x => x.u !== p.user)) { clear(p); p.votes = []; }   // three checks in a row say it is not them: remove the mascot
