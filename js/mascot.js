@@ -4,13 +4,15 @@ const { w: W, h: H } = C.stage, clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 export class Mascot {
   constructor(person, user) {
     this.A = { ...C.animations, ...(C.mascots[user.mascot] || {}) }; this.scale = user.scale || 1;   // this user's own animation set
-    this.p = person; this.x = person.x; this.y = person.feetY; this.h = Math.min(person.height * C.mascot.heightRatio, H * C.mascot.maxHeight) * this.scale;
+    this.p = person; this.x = person.x; this.y = this.floorY(person.feetY); this.h = this.size();
     this.dir = 1; this.anim = 'idle'; this.t = 0; this.vx = 0; this.busy = false; this.hold = false; this.script = null; this.waveFlip = false;
   }
   play(name, { restart = false, onEnd = null } = {}) {       // interactions call this
     if (!this.A[name]) return;
     if (this.anim !== name || restart) { this.anim = name; this.t = 0; } this.onEnd = onEnd;
   }
+  floorY(y) { const F = C.mascot.fixed; return F && F.enabled ? F.y * H : y; }              // one shared floor line (depth) for every mascot
+  size() { const F = C.mascot.fixed, p = this.p; return (F && F.enabled ? F.height * H : Math.min(p.height * C.mascot.heightRatio, H * C.mascot.maxHeight)) * this.scale; }
   followX() {                                                  // beside the legs, on the side the person faces
     const p = this.p, S = C.mascot, d = (S.side === 'behind' ? -1 : 1) * p.dir * S.followOffset * p.height;
     let x = p.x + d; if (x < 60 || x > W - 60) x = p.x - d;      // no room: use the other side
@@ -23,13 +25,13 @@ export class Mascot {
   update(dt) {
     const p = this.p, S = C.mascot, A = this.A, ox = this.x;
     let tx = this.script ? this.script.x : this.followX();
-    let ty = this.script ? this.script.y : p.feetY;
-    tx = clamp(tx, 0, W); ty = clamp(ty, H * S.floorMinY, H * S.floorMaxY);
+    let ty = this.script ? this.script.y : this.floorY(p.feetY);
+    tx = clamp(tx, 0, W); if (!(S.fixed && S.fixed.enabled)) ty = clamp(ty, H * S.floorMinY, H * S.floorMaxY);
     if (this.script) {
       const d = Math.hypot(tx - this.x, ty - this.y), step = Math.min(d, S.runSpeed * dt);
       if (d > 0) { this.x += (tx - this.x) / d * step; this.y += (ty - this.y) / d * step; }
       if (this.script.h) this.h += (this.script.h - this.h) * (1 - Math.exp(-S.lerp * dt));
-    } else { const k = 1 - Math.exp(-S.lerp * dt); this.x += (tx - this.x) * k; this.y += (ty - this.y) * k; this.h += (Math.min(p.height * S.heightRatio, H * S.maxHeight) * this.scale - this.h) * k; }
+    } else { const k = 1 - Math.exp(-S.lerp * dt); this.x += (tx - this.x) * k; this.y += (ty - this.y) * k; this.h += (this.size() - this.h) * k; }
     this.vx = (this.x - ox) / dt;
     const moving = Math.abs(this.vx) > S.walkSpeed;
     if (moving) this.dir = Math.sign(this.vx); else if (!this.script && !this.hold) this.dir = p.dir;

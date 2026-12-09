@@ -85,6 +85,8 @@
       // colour overlap 0..1; best user must lead the other by margin; 3 of the last 4 checks agree
     },
     mascot: {
+      fixed: { enabled: true, height: 0.34, y: 0.92 },
+      // ALWAYS the same size and floor line for every mascot (fractions of the stage height); only x follows the person. enabled:false = size/depth follow each person
       heightRatio: 0.58,
       maxHeight: 0.45,
       followOffset: 0.45,
@@ -186,8 +188,8 @@
       this.scale = user.scale || 1;
       this.p = person;
       this.x = person.x;
-      this.y = person.feetY;
-      this.h = Math.min(person.height * CONFIG.mascot.heightRatio, H * CONFIG.mascot.maxHeight) * this.scale;
+      this.y = this.floorY(person.feetY);
+      this.h = this.size();
       this.dir = 1;
       this.anim = "idle";
       this.t = 0;
@@ -204,6 +206,15 @@
         this.t = 0;
       }
       this.onEnd = onEnd;
+    }
+    floorY(y) {
+      const F2 = CONFIG.mascot.fixed;
+      return F2 && F2.enabled ? F2.y * H : y;
+    }
+    // one shared floor line (depth) for every mascot
+    size() {
+      const F2 = CONFIG.mascot.fixed, p = this.p;
+      return (F2 && F2.enabled ? F2.height * H : Math.min(p.height * CONFIG.mascot.heightRatio, H * CONFIG.mascot.maxHeight)) * this.scale;
     }
     followX() {
       const p = this.p, S = CONFIG.mascot, d = (S.side === "behind" ? -1 : 1) * p.dir * S.followOffset * p.height;
@@ -228,9 +239,9 @@
     update(dt) {
       const p = this.p, S = CONFIG.mascot, A = this.A, ox = this.x;
       let tx = this.script ? this.script.x : this.followX();
-      let ty = this.script ? this.script.y : p.feetY;
+      let ty = this.script ? this.script.y : this.floorY(p.feetY);
       tx = clamp(tx, 0, W);
-      ty = clamp(ty, H * S.floorMinY, H * S.floorMaxY);
+      if (!(S.fixed && S.fixed.enabled)) ty = clamp(ty, H * S.floorMinY, H * S.floorMaxY);
       if (this.script) {
         const d = Math.hypot(tx - this.x, ty - this.y), step2 = Math.min(d, S.runSpeed * dt);
         if (d > 0) {
@@ -242,7 +253,7 @@
         const k = 1 - Math.exp(-S.lerp * dt);
         this.x += (tx - this.x) * k;
         this.y += (ty - this.y) * k;
-        this.h += (Math.min(p.height * S.heightRatio, H * S.maxHeight) * this.scale - this.h) * k;
+        this.h += (this.size() - this.h) * k;
       }
       this.vx = (this.x - ox) / dt;
       const moving = Math.abs(this.vx) > S.walkSpeed;
@@ -992,7 +1003,7 @@
     },
     start(w, [a, b]) {
       armed = false;
-      const [L, R] = a.x < b.x ? [a, b] : [b, a], mid = (L.mascot.x + R.mascot.x) / 2, y = (L.mascot.y + R.mascot.y) / 2, g = CONFIG.meet.gap / 2;
+      const [L, R] = a.x < b.x ? [a, b] : [b, a], mid = (L.mascot.x + R.mascot.x) / 2, y = CONFIG.mascot.fixed && CONFIG.mascot.fixed.enabled ? L.mascot.floorY() : (L.mascot.y + R.mascot.y) / 2, g = CONFIG.meet.gap / 2;
       const base = (L.mascot.h / L.mascot.scale + R.mascot.h / R.mascot.scale) / 2;
       L.mascot.goTo(mid - g, y, base * L.mascot.scale);
       R.mascot.goTo(mid + g, y, base * R.mascot.scale);

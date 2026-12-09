@@ -19,7 +19,7 @@ register({
   },
   start(w, [a, b]) {
     armed = false;
-    const [L, R] = a.x < b.x ? [a, b] : [b, a], mid = (L.mascot.x + R.mascot.x) / 2, y = (L.mascot.y + R.mascot.y) / 2, g = C.meet.gap / 2;
+    const [L, R] = a.x < b.x ? [a, b] : [b, a], mid = (L.mascot.x + R.mascot.x) / 2, y = C.mascot.fixed && C.mascot.fixed.enabled ? L.mascot.floorY() : (L.mascot.y + R.mascot.y) / 2, g = C.meet.gap / 2;
     const base = (L.mascot.h / L.mascot.scale + R.mascot.h / R.mascot.scale) / 2;     // one shared plane: same floor line and same base size for both
     L.mascot.goTo(mid - g, y, base * L.mascot.scale); R.mascot.goTo(mid + g, y, base * R.mascot.scale);
     L.mascot.waveFlip = false; R.mascot.waveFlip = true;                           // opposite hands: wave frames show the raised hand on the viewer's right = the character's LEFT hand (left mascot); the right mascot is mirrored = its RIGHT hand
