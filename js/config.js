@@ -51,13 +51,13 @@ const DEFAULTS = {
     enabled: true, hours: 12,                               // fingerprints expire after this many hours (clothes change daily)
     minSimilarity: 0.55, margin: 0.15, votes: 3,            // colour overlap 0..1; best user must lead the other by margin; 3 of the last 4 checks agree
   },
-  mascot: { fixed: { enabled: true, height: 0.50, y: 0.95 },   // ALWAYS the same size and floor line for every mascot (fractions of the stage height); only x follows the person. enabled:false = size/depth follow each person
+  mascot: { fixed: { enabled: true, height: 0.62, y: 0.96 },   // ALWAYS the same size and floor line for every mascot (fractions of the stage height); only x follows the person. enabled:false = size/depth follow each person
     heightRatio: 0.58, maxHeight: 0.45, followOffset: 0.45, side: 'ahead',     // side: 'ahead' = the side the person faces, 'behind' = the other side
     lerp: 6, walkSpeed: 30, runSpeed: 520, floorMinY: 0.50, floorMaxY: 1.0 },   // heightRatio = mascot height / person height
   // ---- interactions (see js/interactions/) ----
   // bothUsers: true = as soon as BOTH registered users are in frame (any distance) their mascots run to the middle and wave.
   //   It plays once per visit: it re-arms when either user leaves the frame. false = old behaviour (any two people closer than 'trigger' px).
-  meet:    { bothUsers: true, trigger: 380, gap: 340, clip: 'wave', cooldownMs: 0, settleMs: 800,
+  meet:    { bothUsers: true, trigger: 380, gap: 420, clip: 'wave', cooldownMs: 0, settleMs: 800,
            passMargin: 60,   // mascots wave until the users have crossed by this many px; they then return to following their user
            maxMs: 0 },       // optional safety limit in ms (0 = wait as long as it takes)
   mystery: { enabled: false, img: 'assets/accessory/mystery.png', hoverY: 110, showMs: 4000, timeoutMs: 30000 },
