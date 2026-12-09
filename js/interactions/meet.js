@@ -1,6 +1,6 @@
 import { CONFIG as C } from '../config.js';
 import { register } from '../engine.js';
-// Two people close together -> their companions run to the middle, face each other, play a clip, then unlock a mystery accessory.
+// Both users in frame -> their mascots run to the middle and keep waving until the users have walked past each other, then go back to following them. (The mystery accessory is switched off for now: mystery.enabled.)
 let armed = true, seenAt = 0, goneAt = 0;                                                   // 'bothUsers' bookkeeping
 register({
   id: 'meet', cooldownMs: C.meet.cooldownMs,
@@ -21,7 +21,7 @@ register({
     armed = false;
     const [L, R] = a.x < b.x ? [a, b] : [b, a], mid = (L.mascot.x + R.mascot.x) / 2, y = (L.mascot.y + R.mascot.y) / 2, g = C.meet.gap / 2;
     L.mascot.goTo(mid - g, y); R.mascot.goTo(mid + g, y);
-    return { L, R, phase: 'run' };
+    return { L, R, phase: 'run' };                                              // L = the user on the left when they met
   },
   update(w, s) {
     if (!w.people.includes(s.L) || !w.people.includes(s.R)) return true;        // someone left: abort
@@ -29,10 +29,12 @@ register({
       s.phase = 'act'; s.t0 = w.t; s.L.mascot.dir = 1; s.R.mascot.dir = -1;
       for (const m of [s.L.mascot, s.R.mascot]) { m.hold = true; m.play(m.A[C.meet.clip] ? C.meet.clip : 'idle', { restart: true }); }
     }
-    return s.phase === 'act' && w.t - s.t0 > C.meet.clipMs;
+    // they stay put and keep waving until the two users have walked past each other (left one is now to the right)
+    if (s.L.x - s.R.x > C.meet.passMargin) return true;
+    return !!C.meet.maxMs && s.phase === 'act' && w.t - s.t0 > C.meet.maxMs;
   },
   end(w, s) {
     [s.L, s.R].forEach(p => p.mascot.release());
-    if (w.people.includes(s.L) && w.people.includes(s.R)) w.mystery = { a: s.L, b: s.R, born: w.t, revealed: false };
+    if (C.mystery.enabled && w.people.includes(s.L) && w.people.includes(s.R)) w.mystery = { a: s.L, b: s.R, born: w.t, revealed: false };
   },
 });

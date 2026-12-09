@@ -100,8 +100,19 @@
     // ---- interactions (see js/interactions/) ----
     // bothUsers: true = as soon as BOTH registered users are in frame (any distance) their mascots run to the middle and wave.
     //   It plays once per visit: it re-arms when either user leaves the frame. false = old behaviour (any two people closer than 'trigger' px).
-    meet: { bothUsers: true, trigger: 380, gap: 240, clip: "wave", clipMs: 2700, cooldownMs: 0, settleMs: 800 },
-    mystery: { img: "assets/accessory/mystery.png", hoverY: 110, showMs: 4e3, timeoutMs: 3e4 },
+    meet: {
+      bothUsers: true,
+      trigger: 380,
+      gap: 240,
+      clip: "wave",
+      cooldownMs: 0,
+      settleMs: 800,
+      passMargin: 60,
+      // mascots wave until the users have crossed by this many px; they then return to following their user
+      maxMs: 0
+    },
+    // optional safety limit in ms (0 = wait as long as it takes)
+    mystery: { enabled: false, img: "assets/accessory/mystery.png", hoverY: 110, showMs: 4e3, timeoutMs: 3e4 },
     wave: { windowMs: 1400, minSwings: 3, minAmp: 0.35 },
     // amplitude in shoulder-widths
     // ---- camera / tracking ----
@@ -995,11 +1006,12 @@
           m.play(m.A[CONFIG.meet.clip] ? CONFIG.meet.clip : "idle", { restart: true });
         }
       }
-      return s.phase === "act" && w.t - s.t0 > CONFIG.meet.clipMs;
+      if (s.L.x - s.R.x > CONFIG.meet.passMargin) return true;
+      return !!CONFIG.meet.maxMs && s.phase === "act" && w.t - s.t0 > CONFIG.meet.maxMs;
     },
     end(w, s) {
       [s.L, s.R].forEach((p) => p.mascot.release());
-      if (w.people.includes(s.L) && w.people.includes(s.R)) w.mystery = { a: s.L, b: s.R, born: w.t, revealed: false };
+      if (CONFIG.mystery.enabled && w.people.includes(s.L) && w.people.includes(s.R)) w.mystery = { a: s.L, b: s.R, born: w.t, revealed: false };
     }
   });
 

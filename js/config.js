@@ -56,8 +56,10 @@ const DEFAULTS = {
   // ---- interactions (see js/interactions/) ----
   // bothUsers: true = as soon as BOTH registered users are in frame (any distance) their mascots run to the middle and wave.
   //   It plays once per visit: it re-arms when either user leaves the frame. false = old behaviour (any two people closer than 'trigger' px).
-  meet:    { bothUsers: true, trigger: 380, gap: 240, clip: 'wave', clipMs: 2700, cooldownMs: 0, settleMs: 800 },
-  mystery: { img: 'assets/accessory/mystery.png', hoverY: 110, showMs: 4000, timeoutMs: 30000 },
+  meet:    { bothUsers: true, trigger: 380, gap: 240, clip: 'wave', cooldownMs: 0, settleMs: 800,
+           passMargin: 60,   // mascots wave until the users have crossed by this many px; they then return to following their user
+           maxMs: 0 },       // optional safety limit in ms (0 = wait as long as it takes)
+  mystery: { enabled: false, img: 'assets/accessory/mystery.png', hoverY: 110, showMs: 4000, timeoutMs: 30000 },
   wave:    { windowMs: 1400, minSwings: 3, minAmp: 0.35 },   // amplitude in shoulder-widths
   // ---- camera / tracking ----
   tracking: {
