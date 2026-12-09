@@ -5,7 +5,7 @@ export class Mascot {
   constructor(person, user) {
     this.A = { ...C.animations, ...(C.mascots[user.mascot] || {}) }; this.scale = user.scale || 1;   // this user's own animation set
     this.p = person; this.x = person.x; this.y = person.feetY; this.h = Math.min(person.height * C.mascot.heightRatio, H * C.mascot.maxHeight) * this.scale;
-    this.dir = 1; this.anim = 'idle'; this.t = 0; this.vx = 0; this.busy = false; this.hold = false; this.script = null;
+    this.dir = 1; this.anim = 'idle'; this.t = 0; this.vx = 0; this.busy = false; this.hold = false; this.script = null; this.waveFlip = false;
   }
   play(name, { restart = false, onEnd = null } = {}) {       // interactions call this
     if (!this.A[name]) return;
@@ -16,8 +16,8 @@ export class Mascot {
     let x = p.x + d; if (x < 60 || x > W - 60) x = p.x - d;      // no room: use the other side
     return x;
   }
-  goTo(x, y) { this.script = { x, y }; this.busy = true; }    // scripted move (running to a friend)
-  release() { this.script = null; this.busy = false; this.hold = false; }
+  goTo(x, y, h) { this.script = { x, y, h }; this.busy = true; }   // h (optional): size to ease to while running, so both mascots share one plane    // scripted move (running to a friend)
+  release() { this.script = null; this.busy = false; this.hold = false; this.waveFlip = false; }
   get arrived() { return !!this.script && Math.hypot(this.script.x - this.x, this.script.y - this.y) < 6; }
 
   update(dt) {
@@ -28,7 +28,8 @@ export class Mascot {
     if (this.script) {
       const d = Math.hypot(tx - this.x, ty - this.y), step = Math.min(d, S.runSpeed * dt);
       if (d > 0) { this.x += (tx - this.x) / d * step; this.y += (ty - this.y) / d * step; }
-    } else { const k = 1 - Math.exp(-S.lerp * dt); this.x += (tx - this.x) * k; this.y += (ty - this.y) * k; this.h = Math.min(p.height * S.heightRatio, H * S.maxHeight) * this.scale; }
+      if (this.script.h) this.h += (this.script.h - this.h) * (1 - Math.exp(-S.lerp * dt));
+    } else { const k = 1 - Math.exp(-S.lerp * dt); this.x += (tx - this.x) * k; this.y += (ty - this.y) * k; this.h += (Math.min(p.height * S.heightRatio, H * S.maxHeight) * this.scale - this.h) * k; }
     this.vx = (this.x - ox) / dt;
     const moving = Math.abs(this.vx) > S.walkSpeed;
     if (moving) this.dir = Math.sign(this.vx); else if (!this.script && !this.hold) this.dir = p.dir;
@@ -43,7 +44,7 @@ export class Mascot {
     const h = this.h, w = im.width / im.height * h;
     ctx.fillStyle = 'rgba(20,0,50,.35)'; ctx.beginPath(); ctx.ellipse(this.x, this.y, w * .38, h * .045, 0, 0, 7); ctx.fill();
     ctx.strokeStyle = this.p.color; ctx.lineWidth = 4; ctx.stroke();   // ring = which person this mascot belongs to
-    ctx.save(); ctx.translate(this.x, this.y); ctx.scale(a.noFlip ? 1 : this.dir * (C.facing === 'right' ? 1 : -1), 1);   // noFlip clips (waving) always face the camera
+    ctx.save(); ctx.translate(this.x, this.y); ctx.scale(a.noFlip ? (this.waveFlip ? -1 : 1) : this.dir * (C.facing === 'right' ? 1 : -1), 1);   // noFlip clips (waving) always face the camera
     ctx.drawImage(im, -w / 2, -h, w, h); ctx.restore();
   }
 }

@@ -195,6 +195,7 @@
       this.busy = false;
       this.hold = false;
       this.script = null;
+      this.waveFlip = false;
     }
     play(name, { restart = false, onEnd = null } = {}) {
       if (!this.A[name]) return;
@@ -210,15 +211,16 @@
       if (x < 60 || x > W - 60) x = p.x - d;
       return x;
     }
-    goTo(x, y) {
-      this.script = { x, y };
+    goTo(x, y, h) {
+      this.script = { x, y, h };
       this.busy = true;
     }
-    // scripted move (running to a friend)
+    // h (optional): size to ease to while running, so both mascots share one plane    // scripted move (running to a friend)
     release() {
       this.script = null;
       this.busy = false;
       this.hold = false;
+      this.waveFlip = false;
     }
     get arrived() {
       return !!this.script && Math.hypot(this.script.x - this.x, this.script.y - this.y) < 6;
@@ -235,11 +237,12 @@
           this.x += (tx - this.x) / d * step2;
           this.y += (ty - this.y) / d * step2;
         }
+        if (this.script.h) this.h += (this.script.h - this.h) * (1 - Math.exp(-S.lerp * dt));
       } else {
         const k = 1 - Math.exp(-S.lerp * dt);
         this.x += (tx - this.x) * k;
         this.y += (ty - this.y) * k;
-        this.h = Math.min(p.height * S.heightRatio, H * S.maxHeight) * this.scale;
+        this.h += (Math.min(p.height * S.heightRatio, H * S.maxHeight) * this.scale - this.h) * k;
       }
       this.vx = (this.x - ox) / dt;
       const moving = Math.abs(this.vx) > S.walkSpeed;
@@ -268,7 +271,7 @@
       ctx2.stroke();
       ctx2.save();
       ctx2.translate(this.x, this.y);
-      ctx2.scale(a.noFlip ? 1 : this.dir * (CONFIG.facing === "right" ? 1 : -1), 1);
+      ctx2.scale(a.noFlip ? this.waveFlip ? -1 : 1 : this.dir * (CONFIG.facing === "right" ? 1 : -1), 1);
       ctx2.drawImage(im, -w / 2, -h, w, h);
       ctx2.restore();
     }
@@ -990,8 +993,11 @@
     start(w, [a, b]) {
       armed = false;
       const [L, R] = a.x < b.x ? [a, b] : [b, a], mid = (L.mascot.x + R.mascot.x) / 2, y = (L.mascot.y + R.mascot.y) / 2, g = CONFIG.meet.gap / 2;
-      L.mascot.goTo(mid - g, y);
-      R.mascot.goTo(mid + g, y);
+      const base = (L.mascot.h / L.mascot.scale + R.mascot.h / R.mascot.scale) / 2;
+      L.mascot.goTo(mid - g, y, base * L.mascot.scale);
+      R.mascot.goTo(mid + g, y, base * R.mascot.scale);
+      L.mascot.waveFlip = false;
+      R.mascot.waveFlip = true;
       return { L, R, phase: "run" };
     },
     update(w, s) {
