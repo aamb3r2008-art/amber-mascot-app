@@ -68,6 +68,16 @@
       fallback: "order"
       // if face recognition cannot load: 'order' = first person gets user 1, next gets user 2; 'none' = no mascots
     },
+    body: {
+      // clothing-colour fallback: keeps/gives a mascot while the face is turned away
+      enabled: true,
+      hours: 12,
+      // fingerprints expire after this many hours (clothes change daily)
+      minSimilarity: 0.55,
+      margin: 0.15,
+      votes: 3
+      // colour overlap 0..1; best user must lead the other by margin; 3 of the last 4 checks agree
+    },
     mascot: {
       heightRatio: 0.58,
       maxHeight: 0.45,
@@ -293,7 +303,11 @@
       shoulderY: shY,
       sw: Math.abs(P[11].x - P[12].x) || 1,
       wrists: [P[15], P[16]].filter((p) => p.vis > 0.4),
-      head: { x: pose[0].x, y: pose[0].y, s: Math.abs(pose[11].x - pose[12].x), vis: pose[0].visibility ?? 1, ears: Math.min(pose[7].visibility ?? 0, pose[8].visibility ?? 0) },
+      torso: [11, 12, 23, 24].every((i) => (pose[i].visibility ?? 1) > 0.5) ? (() => {
+        const xs = [pose[11].x, pose[12].x], x0 = Math.min(...xs), x1 = Math.max(...xs), sy = (pose[11].y + pose[12].y) / 2, hy = (pose[23].y + pose[24].y) / 2, tl = hy - sy, w = Math.max(x1 - x0, 0.02), cx = (x0 + x1) / 2;
+        return tl > 0.05 ? { x1: cx - w * 0.3, x2: cx + w * 0.3, y1: sy + tl * 0.2, y2: hy - tl * 0.1 } : null;
+      })() : null,
+      head: { x: pose[0].x, y: pose[0].y, t: Math.max((pose[23].y + pose[24].y - (pose[11].y + pose[12].y)) / 2, 0), s: Math.abs(pose[11].x - pose[12].x), vis: pose[0].visibility ?? 1, ears: Math.min(pose[7].visibility ?? 0, pose[8].visibility ?? 0) },
       // normalised camera coords, used to crop the face
       face: P[0].vis > 0.5 ? (P[0].x - (P[11].x + P[12].x) / 2) / (Math.abs(P[11].x - P[12].x) || 1) : 0
     };
@@ -340,6 +354,7 @@
       if (!this.moving && Math.abs(this.face) > CONFIG.tracking.faceThreshold) this.dir = Math.sign(this.face);
       this.pts = m.pts;
       this.head = m.head;
+      this.torso = m.torso;
       this.det = m.idx;
       if (!this.born) this.born = t;
       this.lastSeen = t;
@@ -561,6 +576,88 @@
     }
   }
 
+  // js/appearance.js
+  var KEY = "mascot.appearance";
+  var N = 29;
+  var canvas = null;
+  var learned = null;
+  var savedAt = 0;
+  var load2 = () => {
+    try {
+      const o = JSON.parse(localStorage.getItem(KEY) || "{}");
+      return o;
+    } catch {
+      return {};
+    }
+  };
+  var save = () => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(learned));
+    } catch {
+    }
+  };
+  function sample(video2, torso) {
+    const vw = video2.videoWidth, vh = video2.videoHeight;
+    if (!torso || !vw) return null;
+    const x = torso.x1 * vw, y = torso.y1 * vh, w = (torso.x2 - torso.x1) * vw, h = (torso.y2 - torso.y1) * vh;
+    if (w < 8 || h < 8) return null;
+    canvas || (canvas = document.createElement("canvas"));
+    canvas.width = 24;
+    canvas.height = 32;
+    const g = canvas.getContext("2d", { willReadFrequently: true });
+    g.drawImage(video2, x, y, w, h, 0, 0, 24, 32);
+    const d = g.getImageData(0, 0, 24, 32).data, hist = new Float32Array(N);
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), v = mx, s = mx ? (mx - mn) / mx : 0;
+      if (v < 0.2) {
+        hist[0]++;
+        continue;
+      }
+      if (s < 0.2) {
+        hist[1 + Math.min(3, Math.floor(v * 4))]++;
+        continue;
+      }
+      let hu = mx === r ? (gg - b) / (mx - mn) % 6 : mx === gg ? (b - r) / (mx - mn) + 2 : (r - gg) / (mx - mn) + 4;
+      if (hu < 0) hu += 6;
+      hist[5 + Math.min(11, Math.floor(hu * 2)) * 2 + (v > 0.55 ? 1 : 0)]++;
+    }
+    let t = 0;
+    for (const v of hist) t += v;
+    for (let i = 0; i < N; i++) hist[i] /= t || 1;
+    return hist;
+  }
+  var overlap = (a, b) => {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += Math.min(a[i], b[i]);
+    return s;
+  };
+  function learn(userId, h, now, strong = false) {
+    learned || (learned = load2());
+    const e = learned[userId], k = strong ? 0.6 : 0.15, hrs = CONFIG.body.hours * 36e5;
+    if (!e || now0() - e.t > hrs) learned[userId] = { h: Array.from(h), t: now0() };
+    else {
+      e.h = e.h.map((v, i) => v + (h[i] - v) * k);
+      e.t = now0();
+    }
+    if (now - savedAt > 5e3) {
+      savedAt = now;
+      save();
+    }
+  }
+  var now0 = () => Date.now();
+  function rank(h) {
+    learned || (learned = load2());
+    const hrs = CONFIG.body.hours * 36e5;
+    return Object.entries(learned).filter(([, e]) => now0() - e.t < hrs).map(([id, e]) => ({ id, s: overlap(h, e.h) })).sort((a, b) => b.s - a.s);
+  }
+  var forget = () => {
+    learned = {};
+    try {
+      localStorage.removeItem(KEY);
+    } catch {
+    }
+  };
+
   // js/face.js
   var F = CONFIG.face;
   var state = { status: "off", note: "" };
@@ -572,10 +669,10 @@
   var busy = false;
   var enrolBusy = false;
   var lastRun = 0;
-  var canvas = null;
+  var canvas2 = null;
   var lastSide = 320;
   var getAll = () => [];
-  var KEY = "mascot.faceExtra.sface";
+  var KEY2 = "mascot.faceExtra.sface";
   var TPL = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
   var loadScript = (src) => new Promise((ok, no) => {
     const s = document.createElement("script");
@@ -586,7 +683,7 @@
   });
   var extra = () => {
     try {
-      return JSON.parse(localStorage.getItem(KEY) || "{}");
+      return JSON.parse(localStorage.getItem(KEY2) || "{}");
     } catch {
       return {};
     }
@@ -637,16 +734,16 @@
     if (r[1] && r[0].s - r[1].s < F.margin) return null;
     return r[0];
   }
-  var rank = (desc) => db.map((e) => e.user.id + " " + Math.max(-1, ...e.cam.map((s) => dot(s, desc)), ...e.photo.map((s) => dot(s, desc) - F.photoPenalty)).toFixed(2));
+  var rank2 = (desc) => db.map((e) => e.user.id + " " + Math.max(-1, ...e.cam.map((s) => dot(s, desc)), ...e.photo.map((s) => dot(s, desc) - F.photoPenalty)).toFixed(2));
   function crop(video2, h) {
-    const vw = video2.videoWidth, vh = video2.videoHeight, side = Math.max(110, Math.min(h.s * vw * 1.35, vh));
+    const vw = video2.videoWidth, vh = video2.videoHeight, side = Math.max(110, Math.min(Math.max(h.s * vw * 1.35, (h.t || 0) * vh * 1.15), vh));
     const cx = h.x * vw, cy = h.y * vh - side * 0.08, sx = Math.max(0, Math.min(vw - side, cx - side / 2)), sy = Math.max(0, Math.min(vh - side, cy - side / 2));
-    canvas || (canvas = document.createElement("canvas"));
-    canvas.width = canvas.height = 320;
+    canvas2 || (canvas2 = document.createElement("canvas"));
+    canvas2.width = canvas2.height = 320;
     lastSide = side;
-    const x = canvas.getContext("2d", { willReadFrequently: true });
+    const x = canvas2.getContext("2d", { willReadFrequently: true });
     x.drawImage(video2, sx, sy, side, side, 0, 0, 320, 320);
-    return canvas;
+    return canvas2;
   }
   function similarity(src, dst) {
     const n = src.length;
@@ -727,12 +824,14 @@
       if (d) {
         const m = match(d), v = p.votes || (p.votes = []);
         p.lastDist = m ? m.s : null;
-        p.rank = rank(d).join("  ");
+        p.rank = rank2(d).join("  ");
         v.push({ u: m ? m.user : null, s: m ? m.s : null });
         if (v.length > 6) v.shift();
         if (m && p.user === m.user) {
           p.confirmedAt = now;
           p.dist = m.s;
+          p.viaBody = false;
+          p.faceAt = now;
         }
         if (m && p.user !== m.user) {
           const same = v.slice(-3).filter((x) => x.u === m.user).length, sure = m.s > F.instant;
@@ -747,6 +846,36 @@
       console.warn("face check failed", e);
     }
     busy = false;
+  }
+  function bodyUpdate(video2, people, now, set, clear, holder) {
+    const B = CONFIG.body;
+    if (!B.enabled || state.status !== "ready") return;
+    for (const p of people) {
+      if (!p.torso || now - (p.bodyTried || 0) < 300) continue;
+      p.bodyTried = now;
+      const h = sample(video2, p.torso);
+      if (!h) continue;
+      if (p.user && !p.viaBody && p.faceAt && now - p.faceAt < 2500) {
+        learn(p.user.id, h, now);
+        continue;
+      }
+      if (p.user && !p.viaBody) continue;
+      const r = rank(h), a = r[0], b = r[1], v = p.bvotes || (p.bvotes = []);
+      const pick = a && a.s >= B.minSimilarity && (!b || a.s - b.s >= B.margin) ? CONFIG.users.find((u) => u.id === a.id) : null;
+      p.brank = r.map((x) => x.id + " " + x.s.toFixed(2)).join("  ");
+      v.push(pick ? pick.id : null);
+      if (v.length > 4) v.shift();
+      if (p.user && p.viaBody) {
+        if (pick === p.user) p.confirmedAt = now;
+        else if (v.length >= 3 && v.slice(-3).every((x) => x !== p.user.id)) {
+          clear(p);
+          p.bvotes = [];
+        }
+      } else if (pick && v.filter((x) => x === pick.id).length >= B.votes && !holder(pick)) {
+        set(p, pick, a.s);
+        p.bvotes = [];
+      }
+    }
   }
   var PROMPTS = ["Look at the camera", "Look at the camera", "Turn a little LEFT", "Turn a little LEFT", "Look at the camera", "Turn a little RIGHT", "Turn a little RIGHT", "Look at the camera", "Chin up a little", "Chin down a little", "Look at the camera", "Smile", "Look at the camera", "Look at the camera"];
   async function guidedEnrol(video2, getPerson, user, say2) {
@@ -767,10 +896,12 @@
       if (d) {
         mine.push(Array.from(d, (v) => +v.toFixed(4)));
         got++;
+        const h = sample(video2, p.torso);
+        if (h) learn(user.id, h, performance.now(), true);
       } else miss++;
     }
     try {
-      localStorage.setItem(KEY, JSON.stringify(e));
+      localStorage.setItem(KEY2, JSON.stringify(e));
     } catch {
     }
     const entry = db.find((x) => x.user.id === user.id);
@@ -783,8 +914,9 @@
     getAll = f;
   };
   function clearEnrol() {
+    forget();
     try {
-      localStorage.removeItem(KEY);
+      localStorage.removeItem(KEY2);
     } catch {
     }
     db.forEach((e) => {
@@ -903,14 +1035,14 @@
   });
 
   // js/main.js
-  var canvas2 = document.getElementById("stage");
-  var ctx = canvas2.getContext("2d");
+  var canvas3 = document.getElementById("stage");
+  var ctx = canvas3.getContext("2d");
   var video = document.getElementById("cam");
   var ui = document.getElementById("ui");
   var msg = document.getElementById("msg");
   var btn = document.getElementById("start");
-  canvas2.width = CONFIG.stage.w;
-  canvas2.height = CONFIG.stage.h;
+  canvas3.width = CONFIG.stage.w;
+  canvas3.height = CONFIG.stage.h;
   var debug = CONFIG.debug;
   var landmarker = null;
   var lastVT = -1;
@@ -1046,7 +1178,16 @@
       const h = tracker.holder(user);
       if (h && h !== p && now - h.lastSeen < 500) return;
       p.setUser(user, d);
+      p.viaBody = false;
+      p.faceAt = now;
     }, (p) => p.clearUser());
+    bodyUpdate(video, world.people, now, (p, user, s) => {
+      p.setUser(user, s);
+      p.viaBody = true;
+    }, (p) => p.clearUser(), (user) => {
+      const h = tracker.holder(user);
+      return h && now - h.lastSeen < 500;
+    });
     if (state.status === "failed" && CONFIG.face.fallback === "order") {
       for (const p of world.people) if (!p.user) {
         const u = CONFIG.users.find((u2) => !tracker.holder(u2));
@@ -1080,7 +1221,7 @@
         ctx.lineWidth = 3;
         ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
         ctx.fillStyle = "#fff";
-        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " sim=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}] ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
+        ctx.fillText(`#${p.id} ${p.user ? p.user.name + " sim=" + p.dist.toFixed(2) : "unknown"} [${p.rank || "-"}]${p.user && p.viaBody ? " (by clothes)" : ""}${p.brank ? " clothes: " + p.brank : ""} ${p.moving ? "walking" : "idle"}${p.waving ? " WAVE" : ""}`, p.x - 20, p.feetY - p.height - 6);
       });
     }
     requestAnimationFrame(frame);

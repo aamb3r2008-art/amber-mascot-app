@@ -43,6 +43,10 @@ const DEFAULTS = {
     recheckMs: 4000,            // re-verify an already-recognised person this often
     fallback: 'order',          // if face recognition cannot load: 'order' = first person gets user 1, next gets user 2; 'none' = no mascots
   },
+  body: {                                                   // clothing-colour fallback: keeps/gives a mascot while the face is turned away
+    enabled: true, hours: 12,                               // fingerprints expire after this many hours (clothes change daily)
+    minSimilarity: 0.55, margin: 0.15, votes: 3,            // colour overlap 0..1; best user must lead the other by margin; 3 of the last 4 checks agree
+  },
   mascot: { heightRatio: 0.58, maxHeight: 0.45, followOffset: 0.45, side: 'ahead',     // side: 'ahead' = the side the person faces, 'behind' = the other side
     lerp: 6, walkSpeed: 30, runSpeed: 520, floorMinY: 0.50, floorMaxY: 1.0 },   // heightRatio = mascot height / person height
   // ---- interactions (see js/interactions/) ----

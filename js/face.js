@@ -3,6 +3,7 @@
 // align it to the standard 112x112 pose -> SFace -> compare with saved descriptors (cosine similarity).
 // Only descriptors are stored (numbers, no photos). Add entries per user to improve matching from other angles.
 import { CONFIG as C } from './config.js';
+import * as look from './appearance.js';
 const F = C.face;
 export const state = { status: 'off', note: '' };          // 'off' | 'loading' | 'ready' | 'failed'
 export const quality = { why: '', px: 0, yaw: 0 };         // why the last face check was skipped (shown with G)
@@ -47,7 +48,7 @@ export function match(desc) {
 export const rank = desc => db.map(e => e.user.id + ' ' + Math.max(-1, ...e.cam.map(s => dot(s, desc)), ...e.photo.map(s => dot(s, desc) - F.photoPenalty)).toFixed(2));
 
 function crop(video, h) {                          // square around the head, in camera pixels
-  const vw = video.videoWidth, vh = video.videoHeight, side = Math.max(110, Math.min(h.s * vw * 1.35, vh));
+  const vw = video.videoWidth, vh = video.videoHeight, side = Math.max(110, Math.min(Math.max(h.s * vw * 1.35, (h.t || 0) * vh * 1.15), vh));   // size from shoulders, or from torso length when they are turned sideways
   const cx = h.x * vw, cy = h.y * vh - side * 0.08, sx = Math.max(0, Math.min(vw - side, cx - side / 2)), sy = Math.max(0, Math.min(vh - side, cy - side / 2));
   canvas ||= document.createElement('canvas'); canvas.width = canvas.height = 320; lastSide = side;
   const x = canvas.getContext('2d', { willReadFrequently: true }); x.drawImage(video, sx, sy, side, side, 0, 0, 320, 320); return canvas;
@@ -92,7 +93,7 @@ export async function update(video, people, now, set, clear) {
     if (d) {
       const m = match(d), v = (p.votes ||= []); p.lastDist = m ? m.s : null; p.rank = rank(d).join('  ');
       v.push({ u: m ? m.user : null, s: m ? m.s : null }); if (v.length > 6) v.shift();
-      if (m && p.user === m.user) { p.confirmedAt = now; p.dist = m.s; }            // face matches the current owner: identity re-confirmed
+      if (m && p.user === m.user) { p.confirmedAt = now; p.dist = m.s; p.viaBody = false; p.faceAt = now; }            // face matches the current owner: identity re-confirmed
       if (m && p.user !== m.user) {
         const same = v.slice(-3).filter(x => x.u === m.user).length, sure = m.s > F.instant;
         if (same >= F.votes || sure) set(p, m.user, m.s);
@@ -101,6 +102,24 @@ export async function update(video, people, now, set, clear) {
     }
   } catch (e) { console.warn('face check failed', e); }
   busy = false;
+}
+// Clothing fallback: when a face cannot be read (turned away), colours of the torso keep or give the right mascot.
+// Fingerprints are learned from face-confirmed people, so the first face match of the day also teaches the app what each user is wearing.
+export function bodyUpdate(video, people, now, set, clear, holder) {
+  const B = C.body; if (!B.enabled || state.status !== 'ready') return;
+  for (const p of people) {
+    if (!p.torso || now - (p.bodyTried || 0) < 300) continue; p.bodyTried = now;
+    const h = look.sample(video, p.torso); if (!h) continue;
+    if (p.user && !p.viaBody && p.faceAt && now - p.faceAt < 2500) { look.learn(p.user.id, h, now); continue; }     // face-confirmed: teach
+    if (p.user && !p.viaBody) continue;                                                                           // face-owned: leave to the face
+    const r = look.rank(h), a = r[0], b = r[1], v = (p.bvotes ||= []);
+    const pick = a && a.s >= B.minSimilarity && (!b || a.s - b.s >= B.margin) ? C.users.find(u => u.id === a.id) : null;
+    p.brank = r.map(x => x.id + ' ' + x.s.toFixed(2)).join('  ');
+    v.push(pick ? pick.id : null); if (v.length > 4) v.shift();
+    if (p.user && p.viaBody) {                                                                                     // body-owned: keep while colours still agree
+      if (pick === p.user) p.confirmedAt = now; else if (v.length >= 3 && v.slice(-3).every(x => x !== p.user.id)) { clear(p); p.bvotes = []; }
+    } else if (pick && v.filter(x => x === pick.id).length >= B.votes && !holder(pick)) { set(p, pick, a.s); p.bvotes = []; }
+  }
 }
 // ---- guided camera enrolment: press E, then 1 or 2. Takes several samples while the person looks at the camera and turns a little. ----
 const PROMPTS = ['Look at the camera', 'Look at the camera', 'Turn a little LEFT', 'Turn a little LEFT', 'Look at the camera', 'Turn a little RIGHT', 'Turn a little RIGHT', 'Look at the camera', 'Chin up a little', 'Chin down a little', 'Look at the camera', 'Smile', 'Look at the camera', 'Look at the camera'];
@@ -111,7 +130,7 @@ export async function guidedEnrol(video, getPerson, user, say) {
     say(`${user.name}: ${PROMPTS[got % PROMPTS.length]}  (${got}/${F.enrolCount})`);
     await new Promise(r => setTimeout(r, 550));
     const p = getPerson(); let d = null; try { d = p && p.head && p.head.vis > .5 ? describe(crop(video, p.head)) : null; } catch {}
-    if (d) { mine.push(Array.from(d, v => +v.toFixed(4))); got++; } else miss++;
+    if (d) { mine.push(Array.from(d, v => +v.toFixed(4))); got++; const h = look.sample(video, p.torso); if (h) look.learn(user.id, h, performance.now(), true); } else miss++;   // also learns what they are wearing
   }
   try { localStorage.setItem(KEY, JSON.stringify(e)); } catch {}
   const entry = db.find(x => x.user.id === user.id); if (entry) entry.cam = mine.map(a => Float32Array.from(a));
@@ -119,6 +138,6 @@ export async function guidedEnrol(video, getPerson, user, say) {
   enrolBusy = false; say(got >= 3 ? `Saved ${got} face samples for ${user.name}` : 'Could not see a face. Stand alone, face the camera and try again');
 }
 export const bindPeople = f => { getAll = f; };
-export function clearEnrol() { try { localStorage.removeItem(KEY); } catch {} db.forEach(e => { e.cam = []; }); }
+export function clearEnrol() { look.forget(); try { localStorage.removeItem(KEY); } catch {} db.forEach(e => { e.cam = []; }); }
 export function exportEnrol() { return JSON.stringify({ users: extra() }); }
 export async function identify(person, video) { return person.user || null; }   // kept for interactions that need to know who someone is

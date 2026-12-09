@@ -77,8 +77,9 @@ function frame(now) {
   face.update(video, world.people, now, (p, user, d) => {          // set: a face was matched to a user (after voting)
     const h = tracker.holder(user);
     if (h && h !== p && now - h.lastSeen < 500) return;           // that user's mascot is already following someone else
-    p.setUser(user, d);
-  }, p => p.clearUser());                                          // clear: this person turned out not to be that user
+    p.setUser(user, d); p.viaBody = false; p.faceAt = now;
+  }, p => p.clearUser());
+  face.bodyUpdate(video, world.people, now, (p, user, s) => { p.setUser(user, s); p.viaBody = true; }, p => p.clearUser(), user => { const h = tracker.holder(user); return h && now - h.lastSeen < 500; });                                          // clear: this person turned out not to be that user
   if (face.state.status === 'failed' && C.face.fallback === 'order')   // no face recognition available: hand out users in order of arrival
     for (const p of world.people) if (!p.user) { const u = C.users.find(u => !tracker.holder(u)); if (u) p.setUser(u, 0); }
   if (C.face.holdMs) for (const p of world.people) if (p.user && now - p.confirmedAt > C.face.holdMs) p.clearUser();   // not confirmed by a face for too long: mascot disappears
@@ -102,7 +103,7 @@ function frame(now) {
     ctx.fillText(`people ${world.people.length}  face ${face.state.status} (${face.quality.why} ${face.quality.px}px yaw ${face.quality.yaw}) cutout ${cutout.stats.mode} ${(cutout.stats.coverage * 100).toFixed(0)}%${cutout.stats.flipped ? ' (flipped)' : ''}  ${cutout.stats.reason}`, 16, 30);
     world.people.forEach(p => {
       ctx.strokeStyle = p.color; ctx.lineWidth = 3; ctx.strokeRect(p.x - 20, p.feetY - p.height, 40, p.height);
-      ctx.fillStyle = '#fff'; ctx.fillText(`#${p.id} ${p.user ? p.user.name + ' sim=' + p.dist.toFixed(2) : 'unknown'} [${p.rank || '-'}] ${p.moving ? 'walking' : 'idle'}${p.waving ? ' WAVE' : ''}`, p.x - 20, p.feetY - p.height - 6);
+      ctx.fillStyle = '#fff'; ctx.fillText(`#${p.id} ${p.user ? p.user.name + ' sim=' + p.dist.toFixed(2) : 'unknown'} [${p.rank || '-'}]${p.user && p.viaBody ? ' (by clothes)' : ''}${p.brank ? ' clothes: ' + p.brank : ''} ${p.moving ? 'walking' : 'idle'}${p.waving ? ' WAVE' : ''}`, p.x - 20, p.feetY - p.height - 6);
     });
   }
   requestAnimationFrame(frame);
