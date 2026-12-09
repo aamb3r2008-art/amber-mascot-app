@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mascot Companion</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="css/style.css"></head>
+<body><main id="wrap"><canvas id="stage"></canvas>
+<div id="ui"><p id="msg">Camera access is needed. Stand back so your whole body is in view, then press start.</p>
+<button id="start">Start camera</button></div></main>
+<video id="cam" playsinline muted></video><script src="settings.js"></script><script src="app.js"></script>
+<script>document.getElementById('start').addEventListener('click',()=>setTimeout(()=>{if(!window.__appReady)document.getElementById('msg').textContent='The app script did not load. Keep index.html, app.js, settings.js and the assets folder together, and open index.html in Chrome or Edge.'},400));</script></body></html>

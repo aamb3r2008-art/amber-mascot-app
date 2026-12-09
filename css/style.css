@@ -1,0 +1,6 @@
+html,body{margin:0;height:100%;background:#0b0620;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif}
+#wrap{position:relative;width:min(100vw,150vh);aspect-ratio:3/2}   /* 3:2 stage */
+canvas{width:100%;height:100%;display:block}
+#ui{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;color:#fff;background:rgba(20,5,50,.55);text-align:center}
+#ui.hidden{display:none} button{padding:12px 24px;font-size:18px;border:0;border-radius:10px;background:#8b5cf6;color:#fff;cursor:pointer} a{color:#c4b5fd}
+#cam{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}

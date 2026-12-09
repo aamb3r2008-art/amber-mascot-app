@@ -1,0 +1,10 @@
+# Mascot Companion (3:2 web app)
+Open `index.html` in Chrome or Edge (double-click works) and allow the camera. Needs internet on first load.
+Source is in `js/`; it is bundled into `app.js` with `npx esbuild js/main.js --bundle --format=iife --target=es2020 --outfile=app.js`. Small tweaks: edit `settings.js` (no rebuild).
+Press G for debug boxes. Stand far enough back that your whole body, feet included, is in the camera view.
+
+- `js/config.js` – animations, sizes, interaction & wave settings (edit most things here)
+- New mascot animation: drop PNG frames in `assets/mascot/<name>/`, add an entry under `animations`
+- New interaction: add `js/interactions/<name>.js` calling `register({...})` (see meet.js), import it in `interactions/index.js`
+- `js/gestures.js` gestures · `js/face.js` facial-recognition hook (to be filled in) · `js/tracker.js` camera→stage mapping
+- `js/cutout.js` – shows the real person (full body, background removed) using the pose model's segmentation mask; turn off with `cutout.enabled:false` in config
