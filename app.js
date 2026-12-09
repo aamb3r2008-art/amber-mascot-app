@@ -85,7 +85,7 @@
       // colour overlap 0..1; best user must lead the other by margin; 3 of the last 4 checks agree
     },
     mascot: {
-      fixed: { enabled: true, height: 0.34, y: 0.92 },
+      fixed: { enabled: true, height: 0.5, y: 0.95 },
       // ALWAYS the same size and floor line for every mascot (fractions of the stage height); only x follows the person. enabled:false = size/depth follow each person
       heightRatio: 0.58,
       maxHeight: 0.45,
@@ -105,7 +105,7 @@
     meet: {
       bothUsers: true,
       trigger: 380,
-      gap: 240,
+      gap: 340,
       clip: "wave",
       cooldownMs: 0,
       settleMs: 800,
