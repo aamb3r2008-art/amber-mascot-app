@@ -57,7 +57,7 @@
       // YuNet face confidence needed
       minFacePx: 48,
       // ignore faces smaller than this many camera pixels wide
-      yaw: [0.32, 0.68],
+      yaw: [0.15, 0.9],
       // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
       enrolCount: 14,
       // samples taken per user by the guided camera enrolment (press E, then 1 or 2)

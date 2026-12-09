@@ -37,7 +37,7 @@ const DEFAULTS = {
     instant: 0.65,              // similarity above this = confident at once (needs camera samples)
     minDetect: 0.75,            // YuNet face confidence needed
     minFacePx: 48,              // ignore faces smaller than this many camera pixels wide
-    yaw: [0.32, 0.68],          // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
+    yaw: [0.15, 0.90],          // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
     enrolCount: 14,             // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
     intervalMs: 150,            // how often one person's face is checked
     recheckMs: 4000,            // re-verify an already-recognised person this often
