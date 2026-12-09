@@ -122,6 +122,8 @@
       afterMs: 3e3,
       shakeMs: 1800,
       showMs: 5e3,
+      timeoutMs: 45e3,
+      hint: true,
       starSize: 210,
       burstSize: 620,
       accessorySize: 320,
@@ -131,7 +133,7 @@
       confetti: { frames: files("confetti", 48), fps: 30 },
       img: "assets/accessory/goggles.png"
     },
-    hands: { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.3, minSwings: 3, windowMs: 2e3 },
+    hands: { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.22, minSwings: 3, windowMs: 2500 },
     // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
     wave: { windowMs: 2e3, minSwings: 3, minAmp: 0.14, holdMs: 700 },
     // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
@@ -990,32 +992,48 @@
   }
 
   // js/hands.js
-  var state2 = { status: "off", hands: 0, info: "" };
+  var state2 = { status: "off", hands: 0, err: "", delegate: "" };
   var gr = null;
+  var lib = null;
+  var fileset = null;
   var lastT = 0;
   var lastRun2 = 0;
-  async function init2(lib2, fileset2) {
-    if (!CONFIG.hands.enabled || !lib2.GestureRecognizer) return;
-    state2.status = "loading";
-    const make = (delegate) => lib2.GestureRecognizer.createFromOptions(fileset2, {
+  var errors = 0;
+  async function create(delegate) {
+    gr = await lib.GestureRecognizer.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: CONFIG.tracking.gesture, delegate },
       runningMode: "VIDEO",
       numHands: CONFIG.hands.numHands,
-      minHandDetectionConfidence: 0.4,
-      minHandPresenceConfidence: 0.4,
-      minTrackingConfidence: 0.4
+      minHandDetectionConfidence: 0.35,
+      minHandPresenceConfidence: 0.35,
+      minTrackingConfidence: 0.35
     });
+    state2.delegate = delegate;
+    state2.status = "ready";
+  }
+  async function init2(l, f) {
+    lib = l;
+    fileset = f;
+    if (!CONFIG.hands.enabled || !lib.GestureRecognizer) {
+      state2.status = "unavailable";
+      return;
+    }
+    state2.status = "loading";
     try {
-      gr = await make("GPU").catch(() => make("CPU"));
-      state2.status = "ready";
-    } catch (e) {
-      console.warn("gesture recogniser failed", e);
-      state2.status = "failed";
+      await create("GPU");
+    } catch (e1) {
+      try {
+        await create("CPU");
+      } catch (e2) {
+        console.warn("gesture recogniser failed", e2);
+        state2.status = "failed";
+        state2.err = String(e2.message || e2).slice(0, 80);
+      }
     }
   }
   var d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   var palm = (L) => [0, 5, 9, 13, 17].reduce((s, i) => ({ x: s.x + L[i].x / 5, y: s.y + L[i].y / 5 }), { x: 0, y: 0 });
-  var fingersUp = (L) => [[8, 6], [12, 10], [16, 14], [20, 18]].filter(([t, p]) => d(L[t], L[0]) > d(L[p], L[0]) * 1.08).length;
+  var fingersUp = (L) => [[8, 6], [12, 10], [16, 14], [20, 18]].filter(([t, p]) => d(L[t], L[0]) > d(L[p], L[0]) * 1.05).length;
   function swings(buf, minAmp) {
     let dir = 0, ext = buf[0].x, n = 0;
     for (const b of buf) {
@@ -1041,41 +1059,53 @@
     try {
       res = gr.recognizeForVideo(video2, t);
     } catch (e) {
+      state2.err = String(e.message || e).slice(0, 80);
+      console.warn("gesture recogniser error", e);
+      if (++errors === 3 && state2.delegate === "GPU") {
+        state2.status = "loading";
+        gr = null;
+        create("CPU").catch((e2) => {
+          state2.status = "failed";
+          state2.err = String(e2.message || e2).slice(0, 80);
+        });
+      }
       return;
     }
     const v = { w: video2.videoWidth, h: video2.videoHeight }, H4 = CONFIG.hands;
     state2.hands = res.landmarks.length;
-    state2.info = "";
-    for (const p of people) p.handInfo = [];
+    for (const p of people) {
+      p.handInfo = [];
+      p.handCand = null;
+    }
     res.landmarks.forEach((raw, hi) => {
-      const L = raw.map((l) => toStage(l, v)), c = palm(L), span = Math.max(d(L[0], L[12]), 1), cat = res.gestures?.[hi]?.[0], side = res.handedness?.[hi]?.[0]?.categoryName || hi;
+      const L = raw.map((l) => toStage(l, v)), c = palm(L), span = Math.max(d(L[0], L[12]), 1), cat = res.gestures?.[hi]?.[0];
       let owner = null, best = 1e9;
       for (const p of people) {
-        if (!p.pts) continue;
-        const sh = Math.abs(p.pts[11].x - p.pts[12].x) || 60, hipY = (p.pts[23].y + p.pts[24].y) / 2, dx = Math.abs(c.x - p.x);
-        if (dx < Math.max(2.2 * sh, 0.3 * p.height) && L[0].y < hipY && dx < best) {
+        const dx = Math.abs(c.x - p.x);
+        if (dx < best) {
           best = dx;
           owner = p;
         }
       }
-      if (!owner) {
-        state2.info += ` hand${hi}:nobody`;
-        return;
-      }
+      if (!owner || !owner.pts) return;
       const shY = (owner.pts[11].y + owner.pts[12].y) / 2, tl = Math.max(owner.pts[23].y - owner.pts[11].y, 1);
-      const open = cat && cat.categoryName === "Open_Palm" && cat.score > 0.3 || fingersUp(L) >= 3, raised = L[0].y < shY + 0.5 * tl;
-      const key = "hb" + side, buf = owner[key] ||= [];
-      if (!(open && raised)) {
+      const open = cat && cat.categoryName === "Open_Palm" && cat.score > 0.3 || fingersUp(L) >= 2, raised = L[0].y < shY + 0.8 * tl;
+      owner.handInfo.push(!raised ? "low" : open ? "open" : "closed");
+      if (open && raised && (!owner.handCand || L[0].y < owner.handCand.y)) owner.handCand = { y: L[0].y, x: c.x / span };
+    });
+    for (const p of people) {
+      const buf = p.hb ||= [];
+      if (!p.handCand) {
         buf.length = 0;
-        owner.handInfo.push(`${side}:${raised ? "closed" : "low"}`);
-        return;
+        continue;
       }
-      buf.push({ t: now, x: c.x / span });
+      buf.push({ t: now, x: p.handCand.x });
       while (buf.length && now - buf[0].t > H4.windowMs) buf.shift();
       const n = swings(buf, H4.minAmp);
-      owner.handInfo.push(`${side}:open ${n}/${H4.minSwings}`);
-      if (n >= H4.minSwings) owner.waveUntil = now + CONFIG.wave.holdMs;
-    });
+      p.handInfo.push(`${n}/${H4.minSwings}`);
+      p.handSwings = n;
+      if (n >= H4.minSwings) p.waveUntil = now + CONFIG.wave.holdMs;
+    }
   }
 
   // js/engine.js
@@ -1161,11 +1191,13 @@
     const n = set.frames.length, f = Math.floor(t * set.fps / 1e3);
     return imgs2[set.frames[loop ? f % n : Math.min(f, n - 1)]];
   };
-  function anchor(m) {
-    const ms = [m.L.mascot, m.R.mascot].filter(Boolean);
+  var present = (w) => CONFIG.users.map((u) => w.people.find((p) => p.user === u && p.mascot)).filter(Boolean);
+  function anchor(ps) {
+    const ms = ps.map((p) => p.mascot);
     if (!ms.length) return null;
     const top = Math.min(...ms.map((k) => k.y - k.h));
-    return { x: ms.reduce((a, k) => a + k.x, 0) / ms.length, y: Math.max(M.starSize * 0.62, top - M.starSize * 0.5) };
+    const W4 = CONFIG.stage.w, edge = Math.min(M.burstSize * 0.4, W4 / 2);
+    return { x: Math.min(W4 - edge, Math.max(edge, ms.reduce((a, k) => a + k.x, 0) / ms.length)), y: Math.max(M.starSize * 0.62, top - M.starSize * 0.5) };
   }
   register({
     id: "star",
@@ -1176,17 +1208,22 @@
     },
     start(w, m) {
       m.starUsed = true;
-      return { m, phase: "idle", t0: w.t, at: anchor(m), armed: false };
+      return { m, phase: "idle", t0: w.t, at: anchor(present(w)) || { x: 720, y: 140 }, goneAt: 0 };
     },
     update(w, s) {
-      const t = w.t - s.t0;
+      const t = w.t - s.t0, ps = present(w);
       if (s.phase === "idle") {
-        const waving = [s.m.L, s.m.R].some((p) => p.waving);
-        if (!s.armed && t > M.armMs && !waving) s.armed = true;
-        if (s.armed && waving) {
+        const a = anchor(ps);
+        if (a) {
+          const k = 1 - Math.exp(-6 * w.dt);
+          s.at.x += (a.x - s.at.x) * k;
+          s.at.y += (a.y - s.at.y) * k;
+          s.goneAt = 0;
+        } else s.goneAt ||= w.t;
+        if (t > M.armMs && ps.some((p) => p.waving)) {
           s.phase = "shake";
           s.t0 = w.t;
-        } else if (w.meet !== s.m) {
+        } else if (s.goneAt && w.t - s.goneAt > 2500 || t > M.timeoutMs) {
           s.phase = "leave";
           s.t0 = w.t;
         }
@@ -1214,6 +1251,20 @@
       if (s.phase === "idle") {
         const born = ease(t / 400), bob = Math.sin(w.t / 380) * 6;
         star(frame(M.idle, w.t, imgs2), 0.3 + 0.7 * born, born, 0, bob);
+        if (M.hint) {
+          const txt = state2.status === "failed" ? "Hand model failed to load (press G)" : "Wave to unlock!";
+          ctx2.font = "600 22px system-ui, sans-serif";
+          ctx2.textAlign = "center";
+          const tw = ctx2.measureText(txt).width + 32, yy = S * 0.62;
+          ctx2.globalAlpha = born * 0.9;
+          ctx2.fillStyle = "rgba(13,7,34,.75)";
+          ctx2.beginPath();
+          ctx2.roundRect(-tw / 2, yy, tw, 38, 19);
+          ctx2.fill();
+          ctx2.fillStyle = "#fff";
+          ctx2.fillText(txt, 0, yy + 26);
+          ctx2.globalAlpha = 1;
+        }
       } else if (s.phase === "leave") star(frame(M.idle, w.t, imgs2), 1 - ease(t / 400), 1 - ease(t / 400));
       else if (s.phase === "shake") {
         const p = Math.min(1, t / M.shakeMs), amp = 7 * ease(p), tt = t / 1e3 * 30;
@@ -1262,8 +1313,8 @@
   var last = 0;
   var imgs = {};
   var startedAt = 0;
-  var lib = null;
-  var fileset = null;
+  var lib2 = null;
+  var fileset2 = null;
   var seg = null;
   var segTried = false;
   var segActive = false;
@@ -1307,9 +1358,9 @@
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
       throw new Error("the camera is blocked on this address. Open the app from its web address (https) or from the downloaded folder in Chrome or Edge.");
     const stream = await step("Opening camera", () => navigator.mediaDevices.getUserMedia({ video: { width: { ideal: CONFIG.camera.w }, height: { ideal: CONFIG.camera.h }, facingMode: "user" } }));
-    lib = await step("Loading tracking library", () => import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${CONFIG.tracking.version}/+esm`));
-    fileset = await step("Loading tracking runtime", () => lib.FilesetResolver.forVisionTasks(CONFIG.tracking.wasm));
-    const make = (delegate) => lib.PoseLandmarker.createFromOptions(fileset, {
+    lib2 = await step("Loading tracking library", () => import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${CONFIG.tracking.version}/+esm`));
+    fileset2 = await step("Loading tracking runtime", () => lib2.FilesetResolver.forVisionTasks(CONFIG.tracking.wasm));
+    const make = (delegate) => lib2.PoseLandmarker.createFromOptions(fileset2, {
       baseOptions: { modelAssetPath: CONFIG.tracking.pose, delegate },
       runningMode: "VIDEO",
       numPoses: CONFIG.tracking.maxPeople,
@@ -1327,11 +1378,11 @@
     await video.play();
     ui.classList.add("hidden");
     startedAt = performance.now();
-    init2(lib, fileset);
+    init2(lib2, fileset2);
     init();
   }
   async function initBackup() {
-    const make = (delegate) => lib.ImageSegmenter.createFromOptions(fileset, {
+    const make = (delegate) => lib2.ImageSegmenter.createFromOptions(fileset2, {
       baseOptions: { modelAssetPath: CONFIG.tracking.selfie, delegate },
       runningMode: "VIDEO",
       outputConfidenceMasks: true,

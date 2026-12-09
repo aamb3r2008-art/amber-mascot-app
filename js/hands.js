@@ -1,19 +1,22 @@
 import { CONFIG as C } from './config.js';
 import { toStage } from './tracker.js';
-// MediaPipe GestureRecognizer: finds hands + classifies them (Open_Palm, Closed_Fist, Victory ...). A wave = an open, raised hand that swings side to side.
-// Each hand is given to the nearest person, and that person's `waveUntil` is extended while the wave lasts (see main.js).
-export const state = { status: 'off', hands: 0, info: '' };
-let gr = null, lastT = 0, lastRun = 0;
-export async function init(lib, fileset) {
-  if (!C.hands.enabled || !lib.GestureRecognizer) return;
+// MediaPipe GestureRecognizer: finds hands and classifies them (Open_Palm, Closed_Fist ...). A wave = an open, raised hand swinging side to side.
+// Each hand goes to the nearest person; that person's `waveUntil` is extended while the wave lasts (main.js turns it into person.waving).
+export const state = { status: 'off', hands: 0, err: '', delegate: '' };
+let gr = null, lib = null, fileset = null, lastT = 0, lastRun = 0, errors = 0;
+async function create(delegate) {
+  gr = await lib.GestureRecognizer.createFromOptions(fileset, { baseOptions: { modelAssetPath: C.tracking.gesture, delegate }, runningMode: 'VIDEO', numHands: C.hands.numHands,
+    minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.35 });
+  state.delegate = delegate; state.status = 'ready';
+}
+export async function init(l, f) {
+  lib = l; fileset = f; if (!C.hands.enabled || !lib.GestureRecognizer) { state.status = 'unavailable'; return; }
   state.status = 'loading';
-  const make = delegate => lib.GestureRecognizer.createFromOptions(fileset, { baseOptions: { modelAssetPath: C.tracking.gesture, delegate }, runningMode: 'VIDEO', numHands: C.hands.numHands,
-    minHandDetectionConfidence: 0.4, minHandPresenceConfidence: 0.4, minTrackingConfidence: 0.4 });
-  try { gr = await make('GPU').catch(() => make('CPU')); state.status = 'ready'; } catch (e) { console.warn('gesture recogniser failed', e); state.status = 'failed'; }
+  try { await create('GPU'); } catch (e1) { try { await create('CPU'); } catch (e2) { console.warn('gesture recogniser failed', e2); state.status = 'failed'; state.err = String(e2.message || e2).slice(0, 80); } }
 }
 const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const palm = L => [0, 5, 9, 13, 17].reduce((s, i) => ({ x: s.x + L[i].x / 5, y: s.y + L[i].y / 5 }), { x: 0, y: 0 });
-const fingersUp = L => [[8, 6], [12, 10], [16, 14], [20, 18]].filter(([t, p]) => d(L[t], L[0]) > d(L[p], L[0]) * 1.08).length;    // finger tip farther from the wrist than its middle joint
+const fingersUp = L => [[8, 6], [12, 10], [16, 14], [20, 18]].filter(([t, p]) => d(L[t], L[0]) > d(L[p], L[0]) * 1.05).length;    // finger tip farther from the wrist than its middle joint
 function swings(buf, minAmp) {
   let dir = 0, ext = buf[0].x, n = 0;
   for (const b of buf) { const dx = b.x - ext;
@@ -24,23 +27,30 @@ function swings(buf, minAmp) {
 export function update(video, people, now) {
   if (!gr || video.readyState < 2 || now - lastRun < C.hands.intervalMs) return;
   lastRun = now; const t = Math.max(now, lastT + 1); lastT = t;
-  let res; try { res = gr.recognizeForVideo(video, t); } catch (e) { return; }
-  const v = { w: video.videoWidth, h: video.videoHeight }, H = C.hands; state.hands = res.landmarks.length; state.info = '';
-  for (const p of people) p.handInfo = [];
+  let res;
+  try { res = gr.recognizeForVideo(video, t); }
+  catch (e) {                                                       // e.g. the GPU delegate cannot share the camera with the pose model: switch to CPU once
+    state.err = String(e.message || e).slice(0, 80); console.warn('gesture recogniser error', e);
+    if (++errors === 3 && state.delegate === 'GPU') { state.status = 'loading'; gr = null; create('CPU').catch(e2 => { state.status = 'failed'; state.err = String(e2.message || e2).slice(0, 80); }); }
+    return;
+  }
+  const v = { w: video.videoWidth, h: video.videoHeight }, H = C.hands; state.hands = res.landmarks.length;
+  for (const p of people) { p.handInfo = []; p.handCand = null; }
   res.landmarks.forEach((raw, hi) => {
-    const L = raw.map(l => toStage(l, v)), c = palm(L), span = Math.max(d(L[0], L[12]), 1), cat = res.gestures?.[hi]?.[0], side = res.handedness?.[hi]?.[0]?.categoryName || hi;
-    let owner = null, best = 1e9;                                                  // nearest person (sideways), hand must be above their hips
-    for (const p of people) {
-      if (!p.pts) continue; const sh = Math.abs(p.pts[11].x - p.pts[12].x) || 60, hipY = (p.pts[23].y + p.pts[24].y) / 2, dx = Math.abs(c.x - p.x);
-      if (dx < Math.max(2.2 * sh, 0.3 * p.height) && L[0].y < hipY && dx < best) { best = dx; owner = p; }
-    }
-    if (!owner) { state.info += ` hand${hi}:nobody`; return; }
+    const L = raw.map(l => toStage(l, v)), c = palm(L), span = Math.max(d(L[0], L[12]), 1), cat = res.gestures?.[hi]?.[0];
+    let owner = null, best = 1e9;                                   // nearest person sideways
+    for (const p of people) { const dx = Math.abs(c.x - p.x); if (dx < best) { best = dx; owner = p; } }
+    if (!owner || !owner.pts) return;
     const shY = (owner.pts[11].y + owner.pts[12].y) / 2, tl = Math.max(owner.pts[23].y - owner.pts[11].y, 1);
-    const open = (cat && cat.categoryName === 'Open_Palm' && cat.score > 0.3) || fingersUp(L) >= 3, raised = L[0].y < shY + 0.5 * tl;
-    const key = 'hb' + side, buf = owner[key] ||= [];
-    if (!(open && raised)) { buf.length = 0; owner.handInfo.push(`${side}:${raised ? 'closed' : 'low'}`); return; }
-    buf.push({ t: now, x: c.x / span }); while (buf.length && now - buf[0].t > H.windowMs) buf.shift();
-    const n = swings(buf, H.minAmp); owner.handInfo.push(`${side}:open ${n}/${H.minSwings}`);
-    if (n >= H.minSwings) owner.waveUntil = now + C.wave.holdMs;
+    const open = (cat && cat.categoryName === 'Open_Palm' && cat.score > 0.3) || fingersUp(L) >= 2, raised = L[0].y < shY + 0.8 * tl;
+    owner.handInfo.push(!raised ? 'low' : open ? 'open' : 'closed');
+    if (open && raised && (!owner.handCand || L[0].y < owner.handCand.y)) owner.handCand = { y: L[0].y, x: c.x / span };   // the highest open hand is the one that may be waving
   });
+  for (const p of people) {
+    const buf = p.hb ||= [];
+    if (!p.handCand) { buf.length = 0; continue; }
+    buf.push({ t: now, x: p.handCand.x }); while (buf.length && now - buf[0].t > H.windowMs) buf.shift();
+    const n = swings(buf, H.minAmp); p.handInfo.push(`${n}/${H.minSwings}`); p.handSwings = n;
+    if (n >= H.minSwings) p.waveUntil = now + C.wave.holdMs;
+  }
 }

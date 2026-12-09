@@ -8,7 +8,7 @@ It plays once per visit and re-arms after either user has been out of frame for 
  `meet.bothUsers: false` to go back to "any two people standing close together".
 
 ## The star and the accessory unlock
-3 s after the two mascots start waving, an idle star floats above them. When either user waves at it (the same gesture detection as everywhere else, `person.waving`), the star shakes for ~1.8 s, bursts into confetti and reveals the accessory, which floats there for 5 s and then fades. It plays once per meeting; a wave only counts after the star has settled and the person has stopped waving once. If the users walk past each other before anyone waves, the star just leaves.
+3 s after the two mascots start waving, an idle star floats above them. When either user waves at it (the same gesture detection as everywhere else, `person.waving`), the star shakes for ~1.8 s, bursts into confetti and reveals the accessory, which floats there for 5 s and then fades. It plays once per meeting. After it appears it only needs ONE of the two users in frame: if the other leaves, the star follows whoever is left and either user's wave unlocks it. It leaves if both users go (2.5 s) or nobody waves for 45 s (`mystery.timeoutMs`).
 Settings: `mystery` in `js/config.js` (`afterMs`, `shakeMs`, `showMs`, sizes, `enabled`). Art: `assets/star/idle`, `assets/star/shake`, `assets/confetti`, `assets/accessory/goggles.png` (swap the image for another accessory).
 Testing without a camera: set `window.__forceWave = true` in the browser console to make every tracked person count as waving.
 

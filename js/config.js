@@ -63,12 +63,12 @@ const DEFAULTS = {
            maxMs: 0 },       // optional safety limit in ms (0 = wait as long as it takes)
   // The star: 3 s after the mascots start waving, an idle star appears above them. When a person waves at it (gesture detection, either user),
   // it shakes, bursts into confetti and reveals the accessory. Pieces: star idle/shake frames, confetti frames, accessory image.
-  mystery: { enabled: true, afterMs: 3000, shakeMs: 1800, showMs: 5000, starSize: 210, burstSize: 620, accessorySize: 320, armMs: 600,
+  mystery: { enabled: true, afterMs: 3000, shakeMs: 1800, showMs: 5000, timeoutMs: 45000, hint: true, starSize: 210, burstSize: 620, accessorySize: 320, armMs: 600,
              idle:     { frames: files('star/idle', 48),  fps: 24 },
              shake:    { frames: files('star/shake', 36), fps: 30 },
              confetti: { frames: files('confetti', 48),   fps: 30 },
              img: 'assets/accessory/goggles.png' },
-  hands:   { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.3, minSwings: 3, windowMs: 2000 },   // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
+  hands:   { enabled: true, numHands: 4, intervalMs: 40, minAmp: 0.22, minSwings: 3, windowMs: 2500 },   // MediaPipe GestureRecognizer: hand swing is measured in hand-lengths (lower minAmp = more sensitive)
   wave:    { windowMs: 2000, minSwings: 3, minAmp: 0.14, holdMs: 700 },   // minAmp = side-to-side swing of the hand in shoulder-widths; lower = more sensitive
   // ---- camera / tracking ----
   tracking: {

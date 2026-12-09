@@ -1,28 +1,30 @@
 import { CONFIG as C } from '../config.js';
 import { register } from '../engine.js';
-// The star. Starts C.mystery.afterMs after the two mascots begin waving (w.meet, set by meet.js):
+import { state as handState } from '../hands.js';
+// The star. Starts C.mystery.afterMs after the two mascots begin waving (w.meet, set by meet.js). After that it only needs ONE of the two users in frame:
 //   idle   - an idle star floats above the mascots until either user waves at it (gesture detection: person.waving)
 //   shake  - it shakes and swells ...
 //   burst  - ... explodes into confetti and reveals the accessory, which floats there for showMs.
 // If the users walk past each other (the meet ends) before anyone waves, the star simply leaves.
 const M = C.mystery, ease = x => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3, back = x => (x = Math.min(1, Math.max(0, x)), 1 + 2.7 * (x - 1) ** 3 + 1.7 * (x - 1) ** 2);
 const frame = (set, t, imgs, loop = true) => { const n = set.frames.length, f = Math.floor(t * set.fps / 1000); return imgs[set.frames[loop ? f % n : Math.min(f, n - 1)]]; };
-function anchor(m) {                                   // above the two mascots, kept on screen
-  const ms = [m.L.mascot, m.R.mascot].filter(Boolean); if (!ms.length) return null;
+const present = w => C.users.map(u => w.people.find(p => p.user === u && p.mascot)).filter(Boolean);   // the registered users currently in frame (either one is enough)
+function anchor(ps) {                                   // above the mascots of whoever is here, kept on screen
+  const ms = ps.map(p => p.mascot); if (!ms.length) return null;
   const top = Math.min(...ms.map(k => k.y - k.h));
-  return { x: ms.reduce((a, k) => a + k.x, 0) / ms.length, y: Math.max(M.starSize * 0.62, top - M.starSize * 0.5) };
+  const W = C.stage.w, edge = Math.min(M.burstSize * 0.4, W / 2);
+  return { x: Math.min(W - edge, Math.max(edge, ms.reduce((a, k) => a + k.x, 0) / ms.length)), y: Math.max(M.starSize * 0.62, top - M.starSize * 0.5) };
 }
 register({
   id: 'star', cooldownMs: 0,
   canStart(w) { const m = w.meet; if (M.enabled && m && !m.starUsed && w.t - m.t0 >= M.afterMs) return m; },
-  start(w, m) { m.starUsed = true; return { m, phase: 'idle', t0: w.t, at: anchor(m), armed: false }; },
+  start(w, m) { m.starUsed = true; return { m, phase: 'idle', t0: w.t, at: anchor(present(w)) || { x: 720, y: 140 }, goneAt: 0 }; },
   update(w, s) {
-    const t = w.t - s.t0;
+    const t = w.t - s.t0, ps = present(w);
     if (s.phase === 'idle') {
-      const waving = [s.m.L, s.m.R].some(p => p.waving);
-      if (!s.armed && t > M.armMs && !waving) s.armed = true;          // a wave counts only after the star has settled and the person has stopped waving once
-      if (s.armed && waving) { s.phase = 'shake'; s.t0 = w.t; }
-      else if (w.meet !== s.m) { s.phase = 'leave'; s.t0 = w.t; }       // users walked past each other first
+      const a = anchor(ps); if (a) { const k = 1 - Math.exp(-6 * w.dt); s.at.x += (a.x - s.at.x) * k; s.at.y += (a.y - s.at.y) * k; s.goneAt = 0; } else s.goneAt ||= w.t;   // follows whoever is still here
+      if (t > M.armMs && ps.some(p => p.waving)) { s.phase = 'shake'; s.t0 = w.t; }                              // one wave from one user is enough
+      else if ((s.goneAt && w.t - s.goneAt > 2500) || t > M.timeoutMs) { s.phase = 'leave'; s.t0 = w.t; }      // nobody left, or nobody waved for too long
     } else if (s.phase === 'leave') { if (t > 400) return true; }
     else if (s.phase === 'shake') { if (t > M.shakeMs) { s.phase = 'burst'; s.t0 = w.t; } }
     else if (t > M.showMs + 500) return true;
@@ -30,7 +32,14 @@ register({
   draw(ctx, w, s, imgs) {
     const t = w.t - s.t0, { x, y } = s.at, S = M.starSize; ctx.save(); ctx.translate(x, y);
     const star = (im, k, a = 1, jx = 0, jy = 0, bright = 0) => { if (!im) return; ctx.globalAlpha = a; if (bright && 'filter' in ctx) ctx.filter = `brightness(${1 + bright})`; ctx.drawImage(im, -S * k / 2 + jx, -S * k / 2 + jy, S * k, S * k); ctx.filter = 'none'; ctx.globalAlpha = 1; };
-    if (s.phase === 'idle') { const born = ease(t / 400), bob = Math.sin(w.t / 380) * 6; star(frame(M.idle, w.t, imgs), 0.3 + 0.7 * born, born, 0, bob); }
+    if (s.phase === 'idle') {
+      const born = ease(t / 400), bob = Math.sin(w.t / 380) * 6; star(frame(M.idle, w.t, imgs), 0.3 + 0.7 * born, born, 0, bob);
+      if (M.hint) {                                                                                                  // small label so people know what to do
+        const txt = handState.status === 'failed' ? 'Hand model failed to load (press G)' : 'Wave to unlock!'; ctx.font = '600 22px system-ui, sans-serif'; ctx.textAlign = 'center';
+        const tw = ctx.measureText(txt).width + 32, yy = S * 0.62; ctx.globalAlpha = born * 0.9; ctx.fillStyle = 'rgba(13,7,34,.75)'; ctx.beginPath(); ctx.roundRect(-tw / 2, yy, tw, 38, 19); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.fillText(txt, 0, yy + 26); ctx.globalAlpha = 1;
+      }
+    }
     else if (s.phase === 'leave') star(frame(M.idle, w.t, imgs), 1 - ease(t / 400), 1 - ease(t / 400));
     else if (s.phase === 'shake') {
       const p = Math.min(1, t / M.shakeMs), amp = 7 * ease(p), tt = t / 1000 * 30;                                  // tremble builds, star swells and heats up
