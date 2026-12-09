@@ -1,8 +1,4 @@
 (() => {
-  var __defProp = Object.defineProperty;
-  var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
-  var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
-
   // js/config.js
   var seq = (dir, n) => Array.from({ length: n }, (_, i) => `assets/mascot/${dir}/${String(i).padStart(2, "0")}.png`);
   var DEFAULTS = {
@@ -55,9 +51,9 @@
       // similarity above this = confident at once (strangers score about 0.1-0.2)
       minDetect: 0.6,
       // YuNet face confidence needed
-      minFacePx: 48,
-      // ignore faces smaller than this many camera pixels wide
-      yaw: [0.15, 0.9],
+      minFacePx: 36,
+      // ignore faces smaller than this many camera pixels wide (lower = recognised earlier, further away)
+      yaw: [-1, 2],
       // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
       enrolCount: 14,
       // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
@@ -257,7 +253,7 @@
 
   // js/gestures.js
   function detectWave(person, m, t) {
-    const buf = person.waveBuf || (person.waveBuf = []), { windowMs, minSwings, minAmp } = CONFIG.wave;
+    const buf = person.waveBuf ||= [], { windowMs, minSwings, minAmp } = CONFIG.wave;
     const w = m.wrists.filter((p) => p.y < m.shoulderY).sort((a, b) => a.y - b.y)[0];
     if (!w) {
       buf.length = 0;
@@ -362,11 +358,9 @@
     }
   };
   var PeopleTracker = class {
-    constructor() {
-      __publicField(this, "people", []);
-      __publicField(this, "nextId", 1);
-      __publicField(this, "recent", []);
-    }
+    people = [];
+    nextId = 1;
+    recent = [];
     // recent = users whose person just left (so they get their mascot back instantly)
     update(meas, t) {
       meas = meas.filter((m) => m.height > H2 * 0.15).sort((a, b) => b.height - a.height);
@@ -601,7 +595,7 @@
     if (!torso || !vw) return null;
     const x = torso.x1 * vw, y = torso.y1 * vh, w = (torso.x2 - torso.x1) * vw, h = (torso.y2 - torso.y1) * vh;
     if (w < 8 || h < 8) return null;
-    canvas || (canvas = document.createElement("canvas"));
+    canvas ||= document.createElement("canvas");
     canvas.width = 24;
     canvas.height = 32;
     const g = canvas.getContext("2d", { willReadFrequently: true });
@@ -632,7 +626,7 @@
     return s;
   };
   function learn(userId, h, now, strong = false) {
-    learned || (learned = load2());
+    learned ||= load2();
     const e = learned[userId], k = strong ? 0.6 : 0.15, hrs = CONFIG.body.hours * 36e5;
     if (!e || now0() - e.t > hrs) learned[userId] = { h: Array.from(h), t: now0() };
     else {
@@ -646,7 +640,7 @@
   }
   var now0 = () => Date.now();
   function rank(h) {
-    learned || (learned = load2());
+    learned ||= load2();
     const hrs = CONFIG.body.hours * 36e5;
     return Object.entries(learned).filter(([, e]) => now0() - e.t < hrs).map(([id, e]) => ({ id, s: overlap(h, e.h) })).sort((a, b) => b.s - a.s);
   }
@@ -738,7 +732,7 @@
   function crop(video2, h) {
     const vw = video2.videoWidth, vh = video2.videoHeight, side = Math.max(110, Math.min(Math.max(h.s * vw * 1.35, (h.t || 0) * vh * 1.15), vh));
     const cx = h.x * vw, cy = h.y * vh - side * 0.08, sx = Math.max(0, Math.min(vw - side, cx - side / 2)), sy = Math.max(0, Math.min(vh - side, cy - side / 2));
-    canvas2 || (canvas2 = document.createElement("canvas"));
+    canvas2 ||= document.createElement("canvas");
     canvas2.width = canvas2.height = 320;
     lastSide = side;
     const x = canvas2.getContext("2d", { willReadFrequently: true });
@@ -822,7 +816,7 @@
       const d = describe(crop(video2, p.head));
       p.faceSeen = !!d;
       if (d) {
-        const m = match(d), v = p.votes || (p.votes = []);
+        const m = match(d), v = p.votes ||= [];
         p.lastDist = m ? m.s : null;
         p.rank = rank2(d).join("  ");
         v.push({ u: m ? m.user : null, s: m ? m.s : null });
@@ -860,7 +854,7 @@
         continue;
       }
       if (p.user && !p.viaBody) continue;
-      const r = rank(h), a = r[0], b = r[1], v = p.bvotes || (p.bvotes = []);
+      const r = rank(h), a = r[0], b = r[1], v = p.bvotes ||= [];
       const pick = a && a.s >= B.minSimilarity && (!b || a.s - b.s >= B.margin) ? CONFIG.users.find((u) => u.id === a.id) : null;
       p.brank = r.map((x) => x.id + " " + x.s.toFixed(2)).join("  ");
       v.push(pick ? pick.id : null);

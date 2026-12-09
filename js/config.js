@@ -36,8 +36,8 @@ const DEFAULTS = {
     votes: 2,                   // a person must match the same user in this many of their last 3 checks (or one strong match)
     instant: 0.55,              // similarity above this = confident at once (strangers score about 0.1-0.2)
     minDetect: 0.60,            // YuNet face confidence needed
-    minFacePx: 48,              // ignore faces smaller than this many camera pixels wide
-    yaw: [0.15, 0.90],          // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
+    minFacePx: 36,              // ignore faces smaller than this many camera pixels wide (lower = recognised earlier, further away)
+    yaw: [-1.0, 2.0],          // ignore faces turned too far sideways (nose position between the eyes: 0.5 = straight on)
     enrolCount: 14,             // samples taken per user by the guided camera enrolment (press E, then 1 or 2)
     intervalMs: 150,            // how often one person's face is checked
     recheckMs: 4000,            // re-verify an already-recognised person this often
